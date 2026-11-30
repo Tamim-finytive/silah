@@ -12,15 +12,17 @@ import { SpecialSchedulesModule } from "./modules/special-schedules/special-sche
 import { FirebaseModule } from "./common/firebase/firebase.module";
 import { UploadsModule } from "./modules/uploads/uploads.module";
 import { SupportRequestsModule } from "./modules/support-requests/support-requests.module";
+import { HealthModule } from "./modules/health/health.module";
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: ".env",
+      envFilePath: [".env", "../.env"],
     }),
     PrismaModule,
     FirebaseModule,
+    HealthModule,
     AuthModule,
     UsersModule,
     MasjidsModule,

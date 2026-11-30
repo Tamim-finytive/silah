@@ -1,0 +1,94 @@
+name: silah
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ============================================
+  # SILAH BACKEND SERVICE
+  # ============================================
+  silah-backend:
+    build:
+      context: ./backend
+      target: runner
+    image: ${DOCKERHUB_USERNAME}/silah-backend:${APP_VERSION}
+    container_name: silah-backend
+    ports:
+      - "${BACKEND_BIND_IP}:${BACKEND_PORT}:${BACKEND_INTERNAL_PORT}"
+    networks:
+      - silah_network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    env_file:
+      - ${ENV_FILE}
+    environment:
+      PORT: ${BACKEND_INTERNAL_PORT}
+    deploy:
+      resources:
+        limits:
+          memory: ${BACKEND_MEM_LIMIT}
+        reservations:
+          memory: ${BACKEND_MEM_RESERVATION}
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:' + process.env.PORT + '/' + process.env.API_PREFIX + '/health', { signal: AbortSignal.timeout(4000) }).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
+  # ============================================
+  # SILAH WEB SERVICE
+  # ============================================
+  silah-web:
+    build:
+      context: ./web
+    image: ${DOCKERHUB_USERNAME}/silah-web:${APP_VERSION}
+    container_name: silah-web
+    ports:
+      - "${WEB_BIND_IP}:${WEB_PORT}:${WEB_INTERNAL_PORT}"
+    networks:
+      - silah_network
+    restart: unless-stopped
+    environment:
+      SILAH_API_BASE_URL: ${SILAH_API_BASE_URL}
+      WEB_INTERNAL_PORT: ${WEB_INTERNAL_PORT}
+      BACKEND_SCHEME: ${BACKEND_SCHEME}
+      BACKEND_HOST: ${BACKEND_HOST}
+      BACKEND_INTERNAL_PORT: ${BACKEND_INTERNAL_PORT}
+      NGINX_RESOLVER: ${NGINX_RESOLVER}
+    deploy:
+      resources:
+        limits:
+          memory: ${WEB_MEM_LIMIT}
+        reservations:
+          memory: ${WEB_MEM_RESERVATION}
+    depends_on:
+      silah-backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider \"http://127.0.0.1:$$WEB_INTERNAL_PORT/healthz\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
+networks:
+  silah_network:
+    name: silah_network
+    driver: bridge

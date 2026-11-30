@@ -13,6 +13,8 @@ This file is the durable handoff for anyone working on this repository. Keep it 
 
 ## Repository layout
 
+- Docker Compose publishes the static portal on loopback port 8180 and the API on 8181. Server deployments use an existing PostgreSQL database (`silah_db` by default). The bundled database requires the `local-db` profile. The Flutter app is outside both image build contexts. Setup and initialization commands are in `README.md`.
+- Compose credentials belong in the ignored root `.env`. Managed PostgreSQL initialization is opt-in. Set the intended connection host and port in the environment, including the appropriate Supabase pooler mode where applicable.
 - `app/`: Flutter application (Riverpod, Dio, Firebase Messaging, local notifications, secure storage).
 - `backend/`: NestJS REST API, Prisma ORM, PostgreSQL, Firebase Admin SDK.
 - App API client: `app/lib/core/network/api_service.dart`. Its current API base URL is configured in `ApiService`.
