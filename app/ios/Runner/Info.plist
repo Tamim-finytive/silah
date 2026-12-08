@@ -26,8 +26,23 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Silah uses your camera to scan Masjid QR codes to connect with your local masjid, scan member cards, and take photos for masjid announcements.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Silah uses your location to provide accurate local prayer time schedules, Qibla compass orientation, and nearby masjid discovery.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Your location is used to calculate local prayer times and the direction of the Qibla.</string>
+	<string>Silah requires your location while using the app to calculate accurate daily prayer times based on your geographic coordinates, determine the exact Qibla compass direction towards the Kaaba, and discover nearby masjids in your community.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Silah uses your microphone to record voice messages and audio announcements for your masjid community.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Silah uses motion and compass sensors to provide accurate real-time Qibla direction towards the Kaaba.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Silah needs access to your photo library to select and upload photos or documents for masjid announcements and notices.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -51,6 +66,11 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>remote-notification</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
@@ -63,6 +83,8 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 </dict>
 </plist>

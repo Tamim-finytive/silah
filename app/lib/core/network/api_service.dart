@@ -113,7 +113,8 @@ class ApiService {
 
   ApiService._internal() {
     // Vercel Live Production Backend
-    const baseUrl = 'https://backend-finytive.vercel.app/v1';
+    // const baseUrl = 'https://backend-finytive.vercel.app/v1';
+    const baseUrl = 'http://216.172.152.228:8280/v1';
 
     _dio = Dio(
       BaseOptions(
