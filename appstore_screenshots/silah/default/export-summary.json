@@ -1,0 +1,32 @@
+{
+  "createdAt": "2026-12-03T10:53:42.210726+00:00",
+  "errors": [],
+  "fileCount": 4,
+  "files": [
+    "/Users/mac/Documents/finytive/silah/appstore_screenshots/silah/default/en/ios/phone/01-screenshot-1-en-phone-1179x2556.png",
+    "/Users/mac/Documents/finytive/silah/appstore_screenshots/silah/default/en/ios/phone/02-screenshot-2-en-phone-1179x2556.png",
+    "/Users/mac/Documents/finytive/silah/appstore_screenshots/silah/default/en/ios/phone/03-screenshot-3-en-phone-1179x2556.png",
+    "/Users/mac/Documents/finytive/silah/appstore_screenshots/silah/default/en/ios/phone/04-screenshot-4-en-phone-1179x2556.png"
+  ],
+  "format": "png",
+  "generator": "screen-studio-kit",
+  "languages": [
+    "en"
+  ],
+  "layout": "organized",
+  "pageCount": 4,
+  "presets": [
+    "ios-phone-63-1179-portrait"
+  ],
+  "project": "Silah",
+  "projectId": "f3ab0ec3-ef75-4a5f-afdb-d12757f23d85",
+  "removedFiles": [
+    "/Users/mac/Documents/finytive/silah/appstore_screenshots/silah/default/en/ios/phone/01-screenshot-1-en-phone-1290x2796.png",
+    "/Users/mac/Documents/finytive/silah/appstore_screenshots/silah/default/en/ios/phone/02-screenshot-2-en-phone-1290x2796.png",
+    "/Users/mac/Documents/finytive/silah/appstore_screenshots/silah/default/en/ios/phone/03-screenshot-3-en-phone-1290x2796.png",
+    "/Users/mac/Documents/finytive/silah/appstore_screenshots/silah/default/en/ios/phone/04-screenshot-4-en-phone-1290x2796.png"
+  ],
+  "retainedFiles": [],
+  "status": "complete",
+  "variantName": "Default"
+}

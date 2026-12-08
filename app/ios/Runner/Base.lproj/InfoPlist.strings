@@ -1,0 +1,13 @@
+/* Bundle display name */
+"CFBundleDisplayName" = "Silah";
+
+/* Bundle name */
+"CFBundleName" = "Silah";
+
+/* Privacy Permissions */
+"NSLocationWhenInUseUsageDescription" = "Silah requires your location while using the app to calculate accurate daily prayer times based on your geographic coordinates, determine the exact Qibla compass direction towards the Kaaba, and discover nearby masjids in your community.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Silah uses your location to provide accurate local prayer time schedules, Qibla compass orientation, and nearby masjid discovery.";
+"NSCameraUsageDescription" = "Silah uses your camera to scan Masjid QR codes to connect with your local masjid, scan member cards, and take photos for masjid announcements.";
+"NSPhotoLibraryUsageDescription" = "Silah needs access to your photo library to select and upload photos or documents for masjid announcements and notices.";
+"NSMicrophoneUsageDescription" = "Silah uses your microphone to record voice messages and audio announcements for your masjid community.";
+"NSMotionUsageDescription" = "Silah uses motion and compass sensors to provide accurate real-time Qibla direction towards the Kaaba.";

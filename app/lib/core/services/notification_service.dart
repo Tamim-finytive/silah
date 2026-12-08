@@ -84,7 +84,7 @@ class NotificationService {
   factory NotificationService() => instance;
   NotificationService._internal();
 
-  final FirebaseMessaging _fcm = FirebaseMessaging.instance;
+  FirebaseMessaging get _fcm => FirebaseMessaging.instance;
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
   final StreamController<Map<String, dynamic>> _notificationEvents =
@@ -125,6 +125,7 @@ class NotificationService {
   String? _cachedUserId;
   Map<String, dynamic>? _pendingNotificationEvent;
   bool _isInitialized = false;
+  Future<void>? _initFuture;
   bool _permissionCheckedThisRun = false;
 
   Stream<Map<String, dynamic>> get notificationEvents =>
@@ -182,10 +183,22 @@ class NotificationService {
     );
   }
 
-  Future<void> initialize() async {
-    if (_isInitialized) return;
+  Future<void> initialize() {
+    if (_isInitialized) return Future.value();
+    _initFuture ??= _performInitialize().whenComplete(() {
+      if (!_isInitialized) _initFuture = null;
+    });
+    return _initFuture!;
+  }
 
+  Future<void> _performInitialize() async {
     try {
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp(
+          options: DefaultFirebaseOptions.currentPlatform,
+        ).timeout(const Duration(seconds: 5));
+      }
+
       // 1. Initialize local notifications
       const androidInit = AndroidInitializationSettings('ic_stat_silah');
       const iosInit = DarwinInitializationSettings(
@@ -261,7 +274,9 @@ class NotificationService {
         _publishNotificationEvent(_messageEvent(message, opened: true));
       });
 
-      final initialMessage = await _fcm.getInitialMessage();
+      final initialMessage = await _fcm
+          .getInitialMessage()
+          .timeout(const Duration(seconds: 3), onTimeout: () => null);
       if (initialMessage != null) {
         _publishNotificationEvent(_messageEvent(initialMessage, opened: true));
       }
