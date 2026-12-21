@@ -6,6 +6,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_spacing.dart';
 import '../../../../core/l10n/language_provider.dart';
 import '../../../../core/network/api_service.dart';
+import '../../../family/presentation/screens/family_members_screen.dart';
 import '../../../masjid/presentation/screens/connect_masjid_screen.dart';
 import '../../../prayer_times/data/prayer_times_provider.dart';
 
@@ -22,6 +23,9 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
   List<dynamic> _enrollments = [];
   List<dynamic> _plans = [];
   bool _paymentBusy = false;
+  bool _canPaySandha = true;
+  String? _familyHeadName;
+  int _familyMemberCount = 0;
 
   @override
   void initState() {
@@ -41,6 +45,12 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
   }
 
   Future<void> _paySandha(Map<String, dynamic> enrollment) async {
+    if (!_canPaySandha) {
+      _message(
+        'Only ${_familyHeadName ?? 'the family head'} can pay Sandha for your household.',
+      );
+      return;
+    }
     final masjidId =
         ref.read(prayerTimesProvider).activeMasjid?['id']?.toString();
     final plan = Map<String, dynamic>.from(enrollment['plan'] as Map? ?? {});
@@ -92,6 +102,12 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
   }
 
   Future<void> _uploadReceipt(Map<String, dynamic> enrollment) async {
+    if (!_canPaySandha) {
+      _message(
+        'Only ${_familyHeadName ?? 'the family head'} can pay Sandha for your household.',
+      );
+      return;
+    }
     final masjidId =
         ref.read(prayerTimesProvider).activeMasjid?['id']?.toString();
     if (masjidId == null) return;
@@ -146,6 +162,22 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
     final masjid = ref.read(prayerTimesProvider).activeMasjid;
     final masjidId = masjid?['id'];
 
+    bool canPaySandha = true;
+    String? familyHeadName;
+    int familyMemberCount = 0;
+    try {
+      final familyInfo = await ApiService.instance.getFamilyInfo();
+      canPaySandha = familyInfo['canPaySandha'] != false;
+      final head = familyInfo['familyHead'];
+      if (head is Map) {
+        familyHeadName = head['name']?.toString();
+      }
+      final members = familyInfo['members'];
+      if (members is List) {
+        familyMemberCount = members.length;
+      }
+    } catch (_) {}
+
     if (masjidId != null) {
       final enrollments =
           await ApiService.instance.getUserSandhaStatus(masjidId);
@@ -154,6 +186,9 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
         setState(() {
           _enrollments = enrollments;
           _plans = plans;
+          _canPaySandha = canPaySandha;
+          _familyHeadName = familyHeadName;
+          _familyMemberCount = familyMemberCount;
           _isLoading = false;
         });
       }
@@ -162,6 +197,9 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
         setState(() {
           _enrollments = [];
           _plans = [];
+          _canPaySandha = canPaySandha;
+          _familyHeadName = familyHeadName;
+          _familyMemberCount = familyMemberCount;
           _isLoading = false;
         });
       }
@@ -278,6 +316,79 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            if (!_canPaySandha) ...[
+                              Container(
+                                padding: const EdgeInsets.all(14),
+                                margin: const EdgeInsets.only(bottom: 16),
+                                decoration: BoxDecoration(
+                                  color: Colors.amber.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: Colors.amber.shade700
+                                        .withValues(alpha: 0.4),
+                                  ),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(Icons.family_restroom_outlined,
+                                        color: Colors.amber.shade900),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'Only your family head (${_familyHeadName ?? 'Family Head'}) pays Sandha for your household. Family members do not pay separately.',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                          color: Colors.amber.shade900,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ] else if (_familyMemberCount > 0) ...[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 10),
+                                margin: const EdgeInsets.only(bottom: 16),
+                                decoration: BoxDecoration(
+                                  color: AppColors.primaryContainer,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: AppColors.primary
+                                        .withValues(alpha: 0.2),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.family_restroom_outlined,
+                                        color: AppColors.primary, size: 20),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'Paying as Family Head · $_familyMemberCount family member${_familyMemberCount == 1 ? '' : 's'}',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.primary,
+                                        ),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) =>
+                                              const FamilyMembersScreen(),
+                                        ),
+                                      ).then((_) => _fetchSandhaData()),
+                                      child: const Text('Manage'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                             // Current Plan Card
                             Container(
                               padding: const EdgeInsets.all(20),
@@ -475,35 +586,49 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
                                                         color: AppColors
                                                             .textSecondary))),
                                               const SizedBox(height: 8),
-                                              Wrap(
-                                                  spacing: 8,
-                                                  runSpacing: 8,
-                                                  children: [
-                                                    FilledButton.icon(
-                                                        onPressed: _paymentBusy ||
-                                                                receiptPending ||
-                                                                status == 'Paid'
-                                                            ? null
-                                                            : () => _paySandha(
-                                                                enrollment),
-                                                        icon: const Icon(
-                                                            Icons.payment),
-                                                        label: const Text(
-                                                            'Pay with UPI')),
-                                                    OutlinedButton.icon(
-                                                        onPressed: _paymentBusy ||
-                                                                receiptPending ||
-                                                                status == 'Paid'
-                                                            ? null
-                                                            : () =>
-                                                                _uploadReceipt(
-                                                                    enrollment),
-                                                        icon: const Icon(
-                                                            Icons.upload_file),
-                                                        label: Text(_paymentBusy
-                                                            ? 'Uploading…'
-                                                            : 'Upload receipt'))
-                                                  ]),
+                                              if (_canPaySandha)
+                                                Wrap(
+                                                    spacing: 8,
+                                                    runSpacing: 8,
+                                                    children: [
+                                                      FilledButton.icon(
+                                                          onPressed: _paymentBusy ||
+                                                                  receiptPending ||
+                                                                  status ==
+                                                                      'Paid'
+                                                              ? null
+                                                              : () => _paySandha(
+                                                                  enrollment),
+                                                          icon: const Icon(
+                                                              Icons.payment),
+                                                          label: const Text(
+                                                              'Pay with UPI')),
+                                                      OutlinedButton.icon(
+                                                          onPressed: _paymentBusy ||
+                                                                  receiptPending ||
+                                                                  status ==
+                                                                      'Paid'
+                                                              ? null
+                                                              : () =>
+                                                                  _uploadReceipt(
+                                                                      enrollment),
+                                                          icon: const Icon(
+                                                              Icons
+                                                                  .upload_file),
+                                                          label: Text(
+                                                              _paymentBusy
+                                                                  ? 'Uploading…'
+                                                                  : 'Upload receipt'))
+                                                    ])
+                                              else
+                                                Text(
+                                                  'Handled by ${_familyHeadName ?? 'Family Head'}',
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: Colors.amber.shade900,
+                                                  ),
+                                                ),
                                             ])));
                               }),
                             ],

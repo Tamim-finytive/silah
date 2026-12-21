@@ -42,7 +42,7 @@ export class AuthController {
 
   @Post('otp/send')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Request OTP to mobile number' })
+  @ApiOperation({ summary: 'Generate 6-digit OTP (5m validity) and trigger Nettyfish SMS API' })
   async sendOtp(@Body() dto: SendOtpDto) {
     return this.authService.sendOtp(dto);
   }

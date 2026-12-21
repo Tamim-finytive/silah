@@ -209,6 +209,7 @@ export class SandhaService {
     userId: string,
     dto: SubmitPaymentProofDto,
   ) {
+    await this.assertCanPaySandhaAsFamilyHead(userId);
     const member = await this.prisma.sandhaPlanMember.findFirst({
       where: { id: dto.planMemberId, userId, plan: { masjidId, isActive: true } },
       include: { plan: true },
@@ -430,5 +431,43 @@ export class SandhaService {
 
   private escapeRegExp(value: string) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  private async assertCanPaySandhaAsFamilyHead(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, phone: true },
+    });
+    if (!user) return;
+
+    const cleaned = user.phone.trim().replace(/[\s\-()]/g, '');
+    const digits = cleaned.replace(/\D/g, '');
+    const raw10 = digits.length >= 10 ? digits.slice(-10) : digits;
+    const normalized =
+      digits.length === 10 && !cleaned.startsWith('+')
+        ? `+91${digits}`
+        : digits.length === 12 && digits.startsWith('91') && !cleaned.startsWith('+')
+          ? `+${digits}`
+          : cleaned;
+
+    const memberOf = await this.prisma.familyMember.findFirst({
+      where: {
+        NOT: { familyHeadId: userId },
+        OR: [
+          { memberUserId: userId },
+          { phone: normalized },
+          ...(raw10.length === 10 ? [{ phone: raw10 }] : []),
+        ],
+      },
+      include: {
+        familyHead: { select: { name: true } },
+      },
+    });
+
+    if (memberOf) {
+      throw new ForbiddenException(
+        `Only the family head (${memberOf.familyHead.name}) can pay Sandha. Family members do not pay separately.`,
+      );
+    }
   }
 }

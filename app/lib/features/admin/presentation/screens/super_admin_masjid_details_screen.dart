@@ -99,24 +99,37 @@ class SuperAdminMasjidDetailsScreen extends StatelessWidget {
                         Text(
                             'Status: ${masjid['approvalStatus'] ?? '—'} · ${masjid['isActive'] == true ? 'Active' : 'Stopped'}'),
                         const SizedBox(height: 16),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
+                        Row(
                           children: [
-                            _metric(
-                                'Connected members',
-                                '${metrics['memberCount'] ?? masjid['_count']?['memberships'] ?? members.length}',
-                                Icons.people),
-                            _metric('Masjid admins', '${admins.length}',
-                                Icons.admin_panel_settings),
-                            _metric(
-                                'Monthly Sandha due',
-                                '₹${metrics['monthlySandhaExpected'] ?? '—'}',
-                                Icons.account_balance_wallet),
-                            _metric(
-                                'Collected this month',
-                                '₹${metrics['currentMonthSandhaCollected'] ?? '—'}',
-                                Icons.currency_rupee),
+                            Expanded(
+                              child: _metric(
+                                  'Connected members',
+                                  '${metrics['memberCount'] ?? masjid['_count']?['memberships'] ?? members.length}',
+                                  Icons.people),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _metric('Masjid admins',
+                                  '${admins.length}', Icons.admin_panel_settings),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _metric(
+                                  'Monthly Sandha due',
+                                  '₹${metrics['monthlySandhaExpected'] ?? '—'}',
+                                  Icons.account_balance_wallet),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _metric(
+                                  'Collected this month',
+                                  '₹${metrics['currentMonthSandhaCollected'] ?? '—'}',
+                                  Icons.currency_rupee),
+                            ),
                           ],
                         ),
                         if (location.isNotEmpty ||
@@ -240,23 +253,21 @@ class SuperAdminMasjidDetailsScreen extends StatelessWidget {
   }
 
   Widget _metric(String label, String value, IconData icon) {
-    return SizedBox(
-      width: 155,
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-            color: const Color(0xFFF1F6F2),
-            borderRadius: BorderRadius.circular(12)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, color: AppColors.primary, size: 19),
-          const SizedBox(height: 8),
-          Text(value,
-              style:
-                  const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          Text(label,
-              style: const TextStyle(fontSize: 11, color: Colors.black54)),
-        ]),
-      ),
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+          color: const Color(0xFFF1F6F2),
+          borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, color: AppColors.primary, size: 19),
+        const SizedBox(height: 8),
+        Text(value,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        Text(label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11, color: Colors.black54)),
+      ]),
     );
   }
 

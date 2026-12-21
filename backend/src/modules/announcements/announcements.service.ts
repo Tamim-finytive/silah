@@ -333,6 +333,7 @@ export class AnnouncementsService {
               type: 'BROADCAST',
               id: announcement.id,
               audience: dto.targetAudience || 'ALL',
+              ...(dto.audioUrl ? { audioUrl: dto.audioUrl } : {}),
             },
           );
           await this.deactivateInvalidDeviceTokens(delivery.invalidTokens);
@@ -387,6 +388,7 @@ export class AnnouncementsService {
                 type: 'MASJID_NOTICE',
                 masjidId,
                 id: announcement.id,
+                ...(dto.audioUrl ? { audioUrl: dto.audioUrl } : {}),
               },
             );
             await this.deactivateInvalidDeviceTokens(delivery.invalidTokens);

@@ -22,14 +22,14 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       options: DefaultFirebaseOptions.currentPlatform,
     );
 
-    // Read out the heading aloud using voice/TTS
-    final heading =
-        message.notification?.title ?? message.data['title']?.toString();
-    if (heading != null && heading.trim().isNotEmpty) {
-      await NotificationService.speakHeading(heading.trim());
-    }
-
+    // Android voice readout and native status bar notification run in
+    // SilahFirebaseMessagingService for MASJID_NOTICE / BROADCAST.
     if (message.notification != null) return;
+    final pushType = message.data['type']?.toString().trim().toUpperCase() ?? '';
+    if (Platform.isAndroid &&
+        (pushType == 'MASJID_NOTICE' || pushType == 'BROADCAST')) {
+      return;
+    }
 
     final title = message.data['title']?.toString();
     final body = message.data['body']?.toString();
@@ -54,8 +54,11 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>()
         ?.createNotificationChannel(channel);
+    final notificationId =
+        (message.messageId?.hashCode ?? DateTime.now().millisecondsSinceEpoch) &
+            0x7fffffff;
     await notifications.show(
-      message.messageId?.hashCode ?? DateTime.now().millisecondsSinceEpoch,
+      notificationId,
       title,
       body,
       const NotificationDetails(
@@ -73,6 +76,12 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
           presentSound: true,
         ),
       ),
+      payload: jsonEncode({
+        ...message.data,
+        'title': title,
+        'body': body,
+        'opened': true,
+      }),
     );
   } catch (error) {
     debugPrint('Unable to process background notification: $error');
@@ -92,21 +101,32 @@ class NotificationService {
   static const _storage = FlutterSecureStorage();
   static const String _fcmKey = 'silah_cached_fcm_token';
   static const String _fcmUserKey = 'silah_cached_fcm_user_id';
+  static const String _fcmProjectKey = 'silah_cached_fcm_project_id';
   static const String announcementChannelId = 'silah_announcements';
   static const String _prayerAlarmChannelId = 'silah_adhan_alarm_v1';
   static const String _prayerAlarmEnabledKey = 'silah_prayer_alarms_enabled';
+  // Temporary test toggle: set to true to fire one Adhan alarm 1 minute after enabling.
+  static const bool isTestAlarmMode = false;
+  static const Duration _testAlarmDelay = Duration(minutes: 1);
   static const MethodChannel _deviceChannel = MethodChannel('silah/device');
   static const MethodChannel _ttsChannel = MethodChannel('silah/tts');
 
-  static Future<void> speakHeading(String text) async {
-    final clean = text.trim();
-    if (clean.isEmpty) return;
+  static Future<void> speakAnnouncement({String? title, String? body}) async {
+    final cleanTitle = title?.trim() ?? '';
+    final cleanBody = body?.trim() ?? '';
+    if (cleanTitle.isEmpty && cleanBody.isEmpty) return;
     try {
-      await _ttsChannel.invokeMethod('speak', {'text': clean});
+      await _ttsChannel.invokeMethod('speak', {
+        'title': cleanTitle,
+        'body': cleanBody,
+      });
     } catch (e) {
       debugPrint('[NotificationService] TTS error: $e');
     }
   }
+
+  static Future<void> speakHeading(String text) =>
+      speakAnnouncement(title: text);
 
   static Future<void> stopSpeech() async {
     try {
@@ -155,13 +175,22 @@ class NotificationService {
       };
 
   Future<void> _showForegroundNotification(RemoteMessage message) async {
+    final pushType = message.data['type']?.toString().trim().toUpperCase() ?? '';
+    if (Platform.isAndroid &&
+        message.notification == null &&
+        (pushType == 'MASJID_NOTICE' || pushType == 'BROADCAST')) {
+      return;
+    }
     final title =
         message.notification?.title ?? message.data['title']?.toString();
     final body = message.notification?.body ?? message.data['body']?.toString();
     if (title == null && body == null) return;
 
+    final notificationId =
+        (message.messageId?.hashCode ?? DateTime.now().millisecondsSinceEpoch) &
+            0x7fffffff;
     await _localNotifications.show(
-      message.messageId?.hashCode ?? DateTime.now().millisecondsSinceEpoch,
+      notificationId,
       title,
       body,
       const NotificationDetails(
@@ -223,6 +252,20 @@ class NotificationService {
         },
       );
 
+      final launchDetails =
+          await _localNotifications.getNotificationAppLaunchDetails();
+      final launchPayload = launchDetails?.notificationResponse?.payload;
+      if ((launchDetails?.didNotificationLaunchApp ?? false) &&
+          launchPayload != null &&
+          launchPayload.isNotEmpty) {
+        try {
+          final event = jsonDecode(launchPayload) as Map<String, dynamic>;
+          _pendingNotificationEvent = {...event, 'opened': true};
+        } catch (_) {
+          debugPrint('Unable to open launched notification payload');
+        }
+      }
+
       // Keep this ID in sync with FirebaseService so remote and local notices
       // use the same Android notification channel.
       const channel = AndroidNotificationChannel(
@@ -252,15 +295,43 @@ class NotificationService {
               AndroidFlutterLocalNotificationsPlugin>()
           ?.createNotificationChannel(prayerChannel);
 
-      // 2. Set background handler
+      // 2. Set background handler and native tap-launch bridge
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+      if (Platform.isAndroid) {
+        _deviceChannel.setMethodCallHandler((call) async {
+          if (call.method == 'onNotificationOpened') {
+            final raw = call.arguments?.toString();
+            if (raw != null && raw.isNotEmpty) {
+              try {
+                final event = jsonDecode(raw) as Map<String, dynamic>;
+                _publishNotificationEvent({...event, 'opened': true});
+              } catch (_) {}
+            }
+          }
+        });
+        try {
+          final initialNativePayload = await _deviceChannel
+              .invokeMethod<String>('takeInitialNotificationPayload');
+          if (initialNativePayload != null && initialNativePayload.isNotEmpty) {
+            final event =
+                jsonDecode(initialNativePayload) as Map<String, dynamic>;
+            _pendingNotificationEvent = {...event, 'opened': true};
+          }
+        } catch (_) {}
+      }
 
       // 3. Foreground messages are surfaced locally and refresh DB-backed UI.
       FirebaseMessaging.onMessage.listen((message) async {
-        final heading =
-            message.notification?.title ?? message.data['title']?.toString();
-        if (heading != null && heading.trim().isNotEmpty) {
-          await speakHeading(heading.trim());
+        final pushType =
+            message.data['type']?.toString().trim().toUpperCase() ?? '';
+        final isAnnouncement =
+            pushType == 'MASJID_NOTICE' || pushType == 'BROADCAST';
+        if (Platform.isIOS && isAnnouncement) {
+          final title =
+              message.notification?.title ?? message.data['title']?.toString();
+          final body =
+              message.notification?.body ?? message.data['body']?.toString();
+          await speakAnnouncement(title: title, body: body);
         }
         _publishNotificationEvent(_messageEvent(message, opened: false));
         try {
@@ -278,7 +349,7 @@ class NotificationService {
           .getInitialMessage()
           .timeout(const Duration(seconds: 3), onTimeout: () => null);
       if (initialMessage != null) {
-        _publishNotificationEvent(_messageEvent(initialMessage, opened: true));
+        _pendingNotificationEvent = _messageEvent(initialMessage, opened: true);
       }
 
       // 4. Token refresh listener (only fires if Firebase rotates token automatically)
@@ -296,7 +367,9 @@ class NotificationService {
 
   Future<void> _cacheAndRegisterToken(String token, String? userId) async {
     _cachedToken = token;
+    final projectId = DefaultFirebaseOptions.currentPlatform.projectId;
     await _storage.write(key: _fcmKey, value: token);
+    await _storage.write(key: _fcmProjectKey, value: projectId);
     if (userId == null || userId.isEmpty) {
       // A rotated token must be linked again after the next authenticated login.
       _cachedUserId = null;
@@ -351,8 +424,13 @@ class NotificationService {
       // Cached-token users previously returned before reaching the permission flow.
       await _requestNotificationPermission();
 
+      final activeProjectId = DefaultFirebaseOptions.currentPlatform.projectId;
+      final storedProjectId = await _storage.read(key: _fcmProjectKey);
+      final projectMatches = storedProjectId == activeProjectId;
+
       // 1. Reuse the in-memory token only after backend registration succeeded.
-      if (_cachedToken != null &&
+      if (projectMatches &&
+          _cachedToken != null &&
           _cachedToken!.isNotEmpty &&
           _cachedUserId == currentUserId) {
         return _cachedToken;
@@ -362,7 +440,7 @@ class NotificationService {
       final storedToken = await _storage.read(key: _fcmKey);
       final storedUserId = await _storage.read(key: _fcmUserKey);
 
-      if (storedToken != null && storedToken.isNotEmpty) {
+      if (projectMatches && storedToken != null && storedToken.isNotEmpty) {
         _cachedToken = storedToken;
         _cachedUserId = storedUserId;
 
@@ -378,6 +456,13 @@ class NotificationService {
           _cachedUserId = currentUserId;
         }
         return storedToken;
+      }
+
+      if (!projectMatches) {
+        _cachedToken = null;
+        _cachedUserId = null;
+        await _storage.delete(key: _fcmKey);
+        await _storage.delete(key: _fcmUserKey);
       }
 
       // 3. Ask permission and ask Firebase for its current token only when no
@@ -447,6 +532,28 @@ class NotificationService {
   Future<bool> prayerAlarmsEnabled() async =>
       await _storage.read(key: _prayerAlarmEnabledKey) == 'true';
 
+  static const NotificationDetails _prayerNotificationDetails =
+      NotificationDetails(
+    android: AndroidNotificationDetails(
+      _prayerAlarmChannelId,
+      'Prayer Adhan alarms',
+      channelDescription: 'Daily Adhan alarms for scheduled prayer times',
+      icon: 'ic_stat_silah',
+      importance: Importance.max,
+      priority: Priority.max,
+      playSound: true,
+      sound: RawResourceAndroidNotificationSound('azan1'),
+      enableVibration: true,
+      audioAttributesUsage: AudioAttributesUsage.alarm,
+      fullScreenIntent: true,
+    ),
+    iOS: DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    ),
+  );
+
   Future<void> setPrayerAlarmsEnabled({
     required bool enabled,
     required Map<String, dynamic>? prayerTimes,
@@ -474,10 +581,33 @@ class NotificationService {
             'Allow exact alarms in Android settings to schedule Adhan alerts.');
       }
     }
+    await _setLocalTimezone();
+
+    if (isTestAlarmMode) {
+      for (final entry in _prayers.values) {
+        await _localNotifications.cancel(entry.$1);
+      }
+      final target = _nextTestPrayerTarget(prayerTimes);
+      final scheduledAt = tz.TZDateTime.now(tz.local).add(_testAlarmDelay);
+      await _localNotifications.zonedSchedule(
+        target.$1,
+        'Silah · ${target.$2} Adhan',
+        'It is time for ${target.$2} prayer.',
+        scheduledAt,
+        _prayerNotificationDetails,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.wallClockTime,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      );
+      debugPrint(
+          '[NotificationService] Scheduled test ${target.$2} Adhan alarm for $scheduledAt');
+      await _storage.write(key: _prayerAlarmEnabledKey, value: 'true');
+      return;
+    }
+
     if (prayerTimes == null) {
       throw StateError('Prayer times are not available yet.');
     }
-    await _setLocalTimezone();
 
     var scheduledCount = 0;
     for (final entry in _prayers.entries) {
@@ -496,25 +626,7 @@ class NotificationService {
         'Silah · ${entry.value.$2} Adhan',
         'It is time for ${entry.value.$2} prayer.',
         next,
-        const NotificationDetails(
-          android: AndroidNotificationDetails(
-            _prayerAlarmChannelId,
-            'Prayer Adhan alarms',
-            channelDescription: 'Daily Adhan alarms for scheduled prayer times',
-            icon: 'ic_stat_silah',
-            importance: Importance.max,
-            priority: Priority.max,
-            playSound: true,
-            sound: RawResourceAndroidNotificationSound('azan1'),
-            enableVibration: true,
-            audioAttributesUsage: AudioAttributesUsage.alarm,
-          ),
-          iOS: DarwinNotificationDetails(
-            presentAlert: true,
-            presentBadge: true,
-            presentSound: true,
-          ),
-        ),
+        _prayerNotificationDetails,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.wallClockTime,
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
@@ -526,6 +638,27 @@ class NotificationService {
       throw StateError('No valid prayer times are available to schedule.');
     }
     await _storage.write(key: _prayerAlarmEnabledKey, value: 'true');
+  }
+
+  (int, String) _nextTestPrayerTarget(Map<String, dynamic>? prayerTimes) {
+    if (prayerTimes == null) return _prayers.values.first;
+    final now = tz.TZDateTime.now(tz.local);
+    (int, String)? earliestFuture;
+    tz.TZDateTime? earliestTime;
+
+    for (final entry in _prayers.entries) {
+      final raw = prayerTimes[entry.key]?.toString();
+      final parsed = raw == null ? null : _parsePrayerTime(raw);
+      if (parsed == null) continue;
+      final candidate = tz.TZDateTime(
+          tz.local, now.year, now.month, now.day, parsed.$1, parsed.$2);
+      if (candidate.isAfter(now) &&
+          (earliestTime == null || candidate.isBefore(earliestTime))) {
+        earliestTime = candidate;
+        earliestFuture = entry.value;
+      }
+    }
+    return earliestFuture ?? _prayers.values.first;
   }
 
   (int, int)? _parsePrayerTime(String value) {

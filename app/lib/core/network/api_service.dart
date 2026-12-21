@@ -112,6 +112,12 @@ class ApiService {
   }
 
   ApiService._internal() {
+    // Local development backend (PC LAN IP for Android device)
+    // const baseUrl = 'http://192.168.1.57:8281/v1';
+
+    // Localhost (web/desktop only)
+    // const baseUrl = 'http://localhost:8281/v1';
+
     // Vercel Live Production Backend
     // const baseUrl = 'https://backend-finytive.vercel.app/v1';
     const baseUrl = 'http://216.172.152.228:8280/v1';
@@ -452,16 +458,29 @@ class ApiService {
 
   Future<Map<String, dynamic>> sendOtp(String phone) async {
     final res = await _dio.post('/auth/otp/send', data: {'phone': phone});
-    return res.data;
+    if (res.data is Map<String, dynamic>) {
+      final map = res.data as Map<String, dynamic>;
+      if (map['data'] is Map<String, dynamic>) {
+        return Map<String, dynamic>.from(map['data'] as Map);
+      }
+      return Map<String, dynamic>.from(map);
+    }
+    return {};
   }
 
   Future<Map<String, dynamic>> verifyOtp(String phone, String otp) async {
     final res =
         await _dio.post('/auth/otp/verify', data: {'phone': phone, 'otp': otp});
-    if (res.data['success'] == true && res.data['data'] != null) {
-      await _saveSession(res.data['data']);
+    if (res.data is Map<String, dynamic>) {
+      final map = res.data as Map<String, dynamic>;
+      if (map['success'] == true && map['data'] is Map<String, dynamic>) {
+        final data = Map<String, dynamic>.from(map['data'] as Map);
+        await _saveSession(data);
+        return data;
+      }
+      return Map<String, dynamic>.from(map);
     }
-    return res.data;
+    return {};
   }
 
   Future<Map<String, dynamic>?> getProfile() async {
@@ -473,6 +492,43 @@ class ApiService {
       }
     } catch (_) {}
     return null;
+  }
+
+  Future<Map<String, dynamic>> getFamilyInfo() async {
+    final res = await _dio.get('/users/family');
+    if (res.data is Map<String, dynamic> &&
+        res.data['data'] is Map<String, dynamic>) {
+      return Map<String, dynamic>.from(res.data['data'] as Map);
+    }
+    return {
+      'role': 'HEAD',
+      'canPaySandha': true,
+      'familyHead': null,
+      'members': <dynamic>[],
+    };
+  }
+
+  Future<Map<String, dynamic>> addFamilyMember({
+    required String name,
+    required String relationship,
+    String? phone,
+  }) async {
+    final trimmedPhone = phone?.trim();
+    final res = await _dio.post('/users/family', data: {
+      'name': name.trim(),
+      'relationship': relationship,
+      if (trimmedPhone != null && trimmedPhone.isNotEmpty)
+        'phone': trimmedPhone,
+    });
+    if (res.data is Map<String, dynamic> &&
+        res.data['data'] is Map<String, dynamic>) {
+      return Map<String, dynamic>.from(res.data['data'] as Map);
+    }
+    return {};
+  }
+
+  Future<void> removeFamilyMember(String memberId) async {
+    await _dio.delete('/users/family/$memberId');
   }
 
   Future<Map<String, dynamic>> getMasjidsPage({

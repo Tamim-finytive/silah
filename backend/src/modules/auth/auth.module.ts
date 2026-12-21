@@ -4,6 +4,7 @@ import { PassportModule } from '@nestjs/passport';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { OtpService } from './otp/otp.service';
+import { SmsService } from './sms/sms.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 
 @Module({
@@ -12,7 +13,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
     JwtModule.register({}),
   ],
   controllers: [AuthController],
-  providers: [AuthService, OtpService, JwtStrategy],
-  exports: [AuthService, OtpService, PassportModule, JwtModule],
+  providers: [AuthService, OtpService, SmsService, JwtStrategy],
+  exports: [AuthService, OtpService, SmsService, PassportModule, JwtModule],
 })
 export class AuthModule {}

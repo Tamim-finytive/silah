@@ -660,7 +660,7 @@ class _SandhaManagementScreenState extends State<SandhaManagementScreen>
           ),
         ],
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(48),
+          preferredSize: const Size.fromHeight(72),
           child: Container(
             color: Colors.white,
             child: TabBar(

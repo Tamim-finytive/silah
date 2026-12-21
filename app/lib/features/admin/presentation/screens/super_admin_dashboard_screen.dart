@@ -1834,21 +1834,21 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
                                           color: AppColors.primary),
                                     ),
                                   ),
-                                  title: Text(
-                                      userName.isEmpty ? 'No Name' : userName,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold)),
-                                  onTap: () => _showUserDetails(
-                                      u as Map<String, dynamic>),
-                                  subtitle: Text(
-                                      '${u['phone'] ?? ''} ${u['address'] != null ? '• ${u['address']}' : ''} · ${u['isActive'] == true ? 'Active' : 'Disabled'}'),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
+                                  title: Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
                                     children: [
-                                      if (u['isSuperAdmin'] == true) ...[
+                                      Text(
+                                        userName.isEmpty ? 'No Name' : userName,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold),
+                                      ),
+                                      if (u['isSuperAdmin'] == true)
                                         Container(
                                           padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 4),
+                                              horizontal: 8, vertical: 3),
                                           decoration: BoxDecoration(
                                               color: Colors.purple.shade50,
                                               borderRadius:
@@ -1859,9 +1859,17 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
                                                   fontSize: 10,
                                                   fontWeight: FontWeight.bold)),
                                         ),
-                                        const SizedBox(width: 4),
-                                      ],
+                                    ],
+                                  ),
+                                  onTap: () => _showUserDetails(
+                                      u as Map<String, dynamic>),
+                                  subtitle: Text(
+                                      '${u['phone'] ?? ''} ${u['address'] != null ? '• ${u['address']}' : ''} · ${u['isActive'] == true ? 'Active' : 'Disabled'}'),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
                                       IconButton(
+                                        visualDensity: VisualDensity.compact,
                                         icon: Icon(
                                             u['isActive'] == true
                                                 ? Icons.block
@@ -1878,6 +1886,7 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
                                             u['isActive'] != true),
                                       ),
                                       IconButton(
+                                        visualDensity: VisualDensity.compact,
                                         icon: const Icon(Icons.delete_outline,
                                             color: Colors.red, size: 20),
                                         tooltip: 'Delete User',

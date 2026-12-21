@@ -1,12 +1,17 @@
 import {
   Controller,
+  Get,
+  Param,
   Post,
+  Req,
+  Res,
   UploadedFile,
   UseInterceptors,
   UseGuards,
   BadRequestException,
   Body,
 } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiBody } from '@nestjs/swagger';
 import { UploadsService, FileUploadPayload } from './uploads.service';
@@ -41,15 +46,27 @@ export class UploadsController {
       },
     }),
   )
-  async uploadFile(@UploadedFile() file: FileUploadPayload) {
+  async uploadFile(@UploadedFile() file: FileUploadPayload, @Req() req: Request) {
     if (!file) {
       throw new BadRequestException('File is required');
     }
-    const result = await this.uploadsService.uploadFile(file);
-    return {
-      success: true,
-      data: result,
-    };
+    const forwardedProto = req.headers['x-forwarded-proto'];
+    const protocol = (Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto?.split(',')[0])?.trim() || req.protocol || 'http';
+    const host = req.get('host');
+    const baseUrl = host ? `${protocol}://${host}` : undefined;
+    const result = await this.uploadsService.uploadFile(file, 'announcements', baseUrl);
+    return result;
+  }
+
+  @Get('files/:folder/:filename')
+  @ApiOperation({ summary: 'Stream an uploaded announcement image or voice note' })
+  async getFile(
+    @Param('folder') folder: string,
+    @Param('filename') filename: string,
+    @Res() res: Response,
+  ) {
+    const filePath = await this.uploadsService.getLocalFilePath(folder, filename);
+    return res.sendFile(filePath);
   }
 
   @Post('sandha-proof')
@@ -74,6 +91,6 @@ export class UploadsController {
       masjidId,
       userId,
     );
-    return { success: true, data: result };
+    return result;
   }
 }
