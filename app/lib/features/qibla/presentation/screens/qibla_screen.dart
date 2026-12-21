@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_compass_v2/flutter_compass_v2.dart';
@@ -18,9 +19,24 @@ class QiblaScreen extends ConsumerStatefulWidget {
 }
 
 class _QiblaScreenState extends ConsumerState<QiblaScreen> {
+  static const EventChannel _androidCompassEvents =
+      EventChannel('silah/compass_events');
+
   // Kaaba (Makkah) exact GPS coordinates
   static const double kaabaLat = 21.422487;
   static const double kaabaLng = 39.826206;
+
+  bool get _useNativeAndroidCompass =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  Stream<double?>? _headingStream() {
+    if (_useNativeAndroidCompass) {
+      return _androidCompassEvents
+          .receiveBroadcastStream()
+          .map((event) => (event is num) ? event.toDouble() : null);
+    }
+    return FlutterCompass.events?.map((event) => event.heading);
+  }
 
   double _qiblaBearing = 0;
   double _distanceKm = 0;
@@ -144,10 +160,9 @@ class _QiblaScreenState extends ConsumerState<QiblaScreen> {
   void _startCompassListener() {
     try {
       _compassSub?.cancel();
-      _compassSub = FlutterCompass.events?.listen(
-        (CompassEvent event) {
+      _compassSub = _headingStream()?.listen(
+        (double? heading) {
           if (!mounted) return;
-          final heading = event.heading;
           if (heading != null) {
             // Normalize heading between 0 and 360
             final normalized =
@@ -206,10 +221,10 @@ class _QiblaScreenState extends ConsumerState<QiblaScreen> {
       }
 
       // Read the current sensor value without asking the user to rotate the phone.
-      final event = await FlutterCompass.events?.first
+      final rawHeading = await _headingStream()
+          ?.where((heading) => heading != null)
+          .first
           .timeout(const Duration(seconds: 2));
-
-      final rawHeading = event?.heading;
       if (rawHeading != null) {
         final normalized =
             ((rawHeading + _magneticDeclination) % 360.0 + 360.0) % 360.0;

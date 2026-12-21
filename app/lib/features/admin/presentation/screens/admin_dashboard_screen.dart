@@ -1,5 +1,6 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:masjid_namaz_app/core/constants/app_colors.dart';
+import 'package:masjid_namaz_app/core/constants/feature_flags.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:masjid_namaz_app/core/network/api_service.dart';
 import 'package:masjid_namaz_app/core/services/notification_service.dart';
 import 'package:masjid_namaz_app/features/announcements/presentation/screens/announcements_screen.dart';
+import 'package:masjid_namaz_app/features/announcements/presentation/widgets/notice_audio_player.dart';
 import 'package:masjid_namaz_app/features/prayer_times/presentation/screens/home_screen.dart';
 import 'package:masjid_namaz_app/features/auth/presentation/screens/otp_login_screen.dart';
 import 'package:masjid_namaz_app/features/masjid/presentation/widgets/location_input_widget.dart';
@@ -89,7 +91,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           isMasjidNotice &&
           (_masjidId == null || noticeMasjidId == _masjidId) &&
           mounted) {
-        setState(() => _currentIndex = 2);
+        setState(() => _currentIndex = 3);
         _loadMasjidData();
       }
     });
@@ -107,7 +109,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             ),
           ));
         } else if (pending['type'] == 'MASJID_NOTICE') {
-          setState(() => _currentIndex = 2);
+          setState(() => _currentIndex = 3);
           _loadMasjidData();
         }
       }
@@ -1399,18 +1401,22 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           children: [
             Icon(icon, color: Colors.white, size: 20),
             const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(val,
-                    style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold)),
-                Text(title,
-                    style:
-                        const TextStyle(color: Colors.white70, fontSize: 10)),
-              ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(val,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold)),
+                  Text(title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          const TextStyle(color: Colors.white70, fontSize: 10)),
+                ],
+              ),
             ),
           ],
         ),
@@ -2910,6 +2916,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   itemCount: _announcements.length,
                   itemBuilder: (ctx, i) {
                     final a = _announcements[i];
+                    final audioUrl = a['audioUrl']?.toString().trim();
                     return Card(
                       margin: const EdgeInsets.only(bottom: 12),
                       shape: RoundedRectangleBorder(
@@ -2946,6 +2953,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                               Text(a['bodyTa'],
                                   style: const TextStyle(
                                       color: Colors.black87, fontSize: 13)),
+                            ],
+                            if (audioUrl != null && audioUrl.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              NoticeAudioPlayer(audioUrl: audioUrl),
                             ],
                             const SizedBox(height: 8),
                             Text(
@@ -3043,16 +3054,33 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               children: [
                 Card(
                   child: ListTile(
-                    leading: const CircleAvatar(
-                        child: Icon(Icons.volunteer_activism)),
+                    enabled: FeatureFlags.sandhaEnabled,
+                    leading: CircleAvatar(
+                      backgroundColor: FeatureFlags.sandhaEnabled
+                          ? null
+                          : Colors.grey.shade200,
+                      child: Icon(
+                        Icons.volunteer_activism,
+                        color: FeatureFlags.sandhaEnabled
+                            ? null
+                            : AppColors.textMuted,
+                      ),
+                    ),
                     title: const Text('Sandha Management',
                         style: TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: const Text(
-                        'Set monthly UPI details, review receipts, and view collections by month.'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) =>
-                            SandhaManagementScreen(masjidId: _masjidId!))),
+                    subtitle: Text(
+                      FeatureFlags.sandhaEnabled
+                          ? 'Set monthly UPI details, review receipts, and view collections by month.'
+                          : 'Upcoming feature — disabled for this release.',
+                    ),
+                    trailing: FeatureFlags.sandhaEnabled
+                        ? const Icon(Icons.chevron_right)
+                        : _buildUpcomingBadge(),
+                    onTap: FeatureFlags.sandhaEnabled
+                        ? () => Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) =>
+                                SandhaManagementScreen(masjidId: _masjidId!)))
+                        : null,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -3545,10 +3573,99 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
+  Widget _buildUpcomingBadge() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppColors.warning.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
+      ),
+      child: const Text(
+        'Upcoming',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: AppColors.warning,
+        ),
+      ),
+    );
+  }
+
   // -------------------------------------------------------------
   // TAB 3: Sandha Management Module
   // -------------------------------------------------------------
   Widget _buildSandhaTab() {
+    if (!FeatureFlags.sandhaEnabled) {
+      return Scaffold(
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        appBar: AppBar(
+          title: const Text('Sandha Management',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+          backgroundColor: AppColors.primary,
+          foregroundColor: Colors.white,
+          automaticallyImplyLeading: false,
+        ),
+        body: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Card(
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: const BorderSide(color: AppColors.outline),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 64,
+                        height: 64,
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade100,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.payments_outlined,
+                          size: 32,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      _buildUpcomingBadge(),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Sandha Feature Coming Soon',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Sandha plan creation and management are temporarily disabled for this release. This feature will be enabled in an upcoming update.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.4,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (_masjidId == null) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -3597,34 +3714,49 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             child: ListTile(
+              enabled: FeatureFlags.sandhaEnabled,
               leading: Container(
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: AppColors.primaryContainer,
+                  color: FeatureFlags.sandhaEnabled
+                      ? AppColors.primaryContainer
+                      : Colors.grey.shade200,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(Icons.payments_outlined,
-                    color: AppColors.primary, size: 20),
+                child: Icon(
+                  Icons.payments_outlined,
+                  color: FeatureFlags.sandhaEnabled
+                      ? AppColors.primary
+                      : AppColors.textMuted,
+                  size: 20,
+                ),
               ),
               title: const Text('Sandha Settings',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-              subtitle: const Text(
-                  'Configure monthly subscription plan, amount & UPI payment details',
-                  style:
-                      TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () {
-                if (_masjidId != null) {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          SandhaSettingsScreen(masjidId: _masjidId!),
-                    ),
-                  );
-                }
-              },
+              subtitle: Text(
+                FeatureFlags.sandhaEnabled
+                    ? 'Configure monthly subscription plan, amount & UPI payment details'
+                    : 'Upcoming feature — disabled for this release.',
+                style: const TextStyle(
+                    fontSize: 12, color: AppColors.textSecondary),
+              ),
+              trailing: FeatureFlags.sandhaEnabled
+                  ? const Icon(Icons.chevron_right)
+                  : _buildUpcomingBadge(),
+              onTap: FeatureFlags.sandhaEnabled
+                  ? () {
+                      if (_masjidId != null) {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                SandhaSettingsScreen(masjidId: _masjidId!),
+                          ),
+                        );
+                      }
+                    }
+                  : null,
             ),
           ),
           const SizedBox(height: 12),
@@ -3644,15 +3776,19 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       controller: nameCtrl,
                       decoration:
                           const InputDecoration(labelText: 'Masjid Name')),
+                  const SizedBox(height: 14),
                   TextField(
                       controller: cityCtrl,
                       decoration: const InputDecoration(labelText: 'City')),
+                  const SizedBox(height: 14),
                   TextField(
                       controller: addrCtrl,
                       decoration: const InputDecoration(labelText: 'Address')),
+                  const SizedBox(height: 14),
                   TextField(
                       controller: phoneCtrl,
                       decoration: const InputDecoration(labelText: 'Phone')),
+                  const SizedBox(height: 14),
                   Row(
                     children: [
                       Expanded(

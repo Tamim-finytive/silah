@@ -1,5 +1,7 @@
-import { Injectable, BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, ForbiddenException, NotFoundException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { promises as fs } from 'fs';
+import * as path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { PrismaService } from '../../common/prisma/prisma.service';
 
@@ -16,44 +18,74 @@ export class UploadsService {
 
   constructor(private readonly config: ConfigService, private readonly prisma: PrismaService) {}
 
-  async uploadFile(file: FileUploadPayload, folder = 'announcements'): Promise<{ url: string; size: number; mimeType: string }> {
+  private getUploadsRoot(): string {
+    const configured =
+      this.config.get<string>('UPLOADS_DIR') || process.env.UPLOADS_DIR;
+    return configured
+      ? path.resolve(configured)
+      : path.resolve(process.cwd(), 'uploads');
+  }
+
+  private sanitizeSegment(value: string, label: string): string {
+    const clean = value?.trim();
+    if (!clean || !/^[a-zA-Z0-9._-]+$/.test(clean) || clean.includes('..')) {
+      throw new BadRequestException(`Invalid ${label}`);
+    }
+    return clean;
+  }
+
+  async getLocalFilePath(folder: string, filename: string): Promise<string> {
+    const safeFolder = this.sanitizeSegment(folder, 'folder');
+    const safeFilename = this.sanitizeSegment(filename, 'filename');
+    const uploadsRoot = this.getUploadsRoot();
+    const fullPath = path.resolve(uploadsRoot, safeFolder, safeFilename);
+
+    if (!fullPath.startsWith(`${uploadsRoot}${path.sep}`)) {
+      throw new BadRequestException('Invalid file path');
+    }
+
+    try {
+      await fs.access(fullPath);
+    } catch {
+      throw new NotFoundException('File not found');
+    }
+
+    return fullPath;
+  }
+
+  async uploadFile(
+    file: FileUploadPayload,
+    folder = 'announcements',
+    baseUrl?: string,
+  ): Promise<{ url: string; size: number; mimeType: string }> {
     if (!file || !file.buffer) {
       throw new BadRequestException('No file provided');
     }
 
-    const supabaseUrl = this.config.get<string>('SUPABASE_URL') || process.env.SUPABASE_URL;
-    const supabaseKey = this.config.get<string>('SUPABASE_SECRET_KEY') || process.env.SUPABASE_SECRET_KEY;
-
-    if (!supabaseUrl || !supabaseKey) {
-      throw new BadRequestException('Storage configuration missing in server');
-    }
+    const safeFolder = this.sanitizeSegment(folder, 'folder');
 
     // Determine extension
     const originalExt = file.originalname?.split('.').pop() || 'bin';
-    const cleanExt = originalExt.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+    const cleanExt = originalExt.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'bin';
     const fileName = `${Date.now()}_${uuidv4().substring(0, 8)}.${cleanExt}`;
-    const storagePath = `${folder}/${fileName}`;
+    const uploadsRoot = this.getUploadsRoot();
+    const folderPath = path.join(uploadsRoot, safeFolder);
+    const fullPath = path.join(folderPath, fileName);
 
     try {
-      const uploadUrl = `${supabaseUrl}/storage/v1/object/silah-media/${storagePath}`;
-      const response = await fetch(uploadUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${supabaseKey}`,
-          apikey: supabaseKey,
-          'Content-Type': file.mimetype || 'application/octet-stream',
-        },
-        body: file.buffer as any,
-      });
+      await fs.mkdir(folderPath, { recursive: true });
+      await fs.writeFile(fullPath, file.buffer);
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        this.logger.error(`Failed to upload file to Supabase Storage: ${response.status} - ${errorText}`);
-        throw new BadRequestException(`Upload failed: ${errorText}`);
-      }
+      const configuredBase =
+        this.config.get<string>('PUBLIC_BASE_URL') || process.env.PUBLIC_BASE_URL;
+      const apiPrefix =
+        (this.config.get<string>('API_PREFIX') || process.env.API_PREFIX || 'v1')
+          .replace(/^\/+|\/+$/g, '');
+      const resolvedBase = (configuredBase || baseUrl || '').replace(/\/+$/, '');
+      const relativeUrl = `/${apiPrefix}/uploads/files/${safeFolder}/${fileName}`;
+      const publicUrl = resolvedBase ? `${resolvedBase}${relativeUrl}` : relativeUrl;
 
-      const publicUrl = `${supabaseUrl}/storage/v1/object/public/silah-media/${storagePath}`;
-      this.logger.log(`Uploaded file to ${publicUrl}`);
+      this.logger.log(`Saved file locally at ${fullPath} -> ${publicUrl}`);
 
       return {
         url: publicUrl,
@@ -61,7 +93,7 @@ export class UploadsService {
         mimeType: file.mimetype,
       };
     } catch (err: any) {
-      this.logger.error(`Error uploading file: ${err.message}`);
+      this.logger.error(`Error saving file locally: ${err.message}`);
       throw new BadRequestException(err.message || 'File upload failed');
     }
   }

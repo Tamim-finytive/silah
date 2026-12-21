@@ -1,4 +1,5 @@
 import 'package:masjid_namaz_app/core/constants/app_colors.dart';
+import 'package:masjid_namaz_app/core/constants/feature_flags.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +14,7 @@ import 'package:masjid_namaz_app/features/prayer_times/data/prayer_times_provide
 import 'package:masjid_namaz_app/features/qibla/presentation/screens/qibla_screen.dart';
 import 'package:masjid_namaz_app/features/quran/presentation/screens/quran_screen.dart';
 import 'package:masjid_namaz_app/features/sandha/presentation/screens/sandha_screen.dart';
+import 'package:masjid_namaz_app/features/family/presentation/screens/family_members_screen.dart';
 import 'package:masjid_namaz_app/features/masjid/presentation/screens/connect_masjid_screen.dart';
 import 'package:masjid_namaz_app/features/announcements/presentation/screens/announcements_screen.dart';
 import 'package:masjid_namaz_app/features/admin/presentation/screens/admin_dashboard_screen.dart';
@@ -114,7 +116,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(enable
-            ? 'Daily Adhan alarms are on.'
+            ? (NotificationService.isTestAlarmMode
+                ? 'Test Adhan alarm scheduled for 1 minute from now.'
+                : 'Daily Adhan alarms are on.')
             : 'Daily Adhan alarms are off.'),
       ));
     } catch (error) {
@@ -1901,6 +1905,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             const Divider(),
             ListTile(
+              leading: const Icon(Icons.family_restroom_outlined),
+              title: const Text('Family Members'),
+              subtitle: Text(
+                FeatureFlags.sandhaEnabled
+                    ? 'Manage household & Sandha head'
+                    : 'Manage household members',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const FamilyMembersScreen(),
+                ),
+              ),
+            ),
+            const Divider(),
+            ListTile(
               leading: const Icon(Icons.tune),
               title: const Text('Asr Calculation Method'),
               subtitle: Text(_calcMethod),
@@ -2018,13 +2039,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   MaterialPageRoute(builder: (_) => const QuranScreen()));
             },
           ),
+          if (FeatureFlags.sandhaEnabled)
+            ListTile(
+              leading: const Icon(Icons.volunteer_activism),
+              title: const Text('Sandha contributions'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const SandhaScreen()));
+              },
+            ),
           ListTile(
-            leading: const Icon(Icons.volunteer_activism),
-            title: const Text('Sandha contributions'),
+            leading: const Icon(Icons.family_restroom_outlined),
+            title: const Text('Family Members'),
             onTap: () {
               Navigator.pop(context);
-              Navigator.push(context,
-                  MaterialPageRoute(builder: (_) => const SandhaScreen()));
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const FamilyMembersScreen()),
+              );
             },
           ),
           const Divider(),

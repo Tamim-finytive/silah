@@ -1,7 +1,7 @@
 import { Controller, Get, Put, Post, Delete, Patch, Body, Param, Query, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { UsersService } from './users.service';
-import { UpdateProfileDto, CreateUserDto } from './dto/users.dto';
+import { UpdateProfileDto, CreateUserDto, AddFamilyMemberDto } from './dto/users.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -24,6 +24,24 @@ export class UsersController {
   @ApiOperation({ summary: 'Update user profile (Name, Language preference, Avatar)' })
   async updateProfile(@CurrentUser('id') userId: string, @Body() dto: UpdateProfileDto) {
     return this.usersService.updateProfile(userId, dto);
+  }
+
+  @Get('family')
+  @ApiOperation({ summary: 'Get current user household role (HEAD or MEMBER) and family members' })
+  async getFamilyInfo(@CurrentUser('id') userId: string) {
+    return this.usersService.getFamilyInfo(userId);
+  }
+
+  @Post('family')
+  @ApiOperation({ summary: 'Add a family member with relationship (Family Head only)' })
+  async addFamilyMember(@CurrentUser('id') userId: string, @Body() dto: AddFamilyMemberDto) {
+    return this.usersService.addFamilyMember(userId, dto);
+  }
+
+  @Delete('family/:memberId')
+  @ApiOperation({ summary: 'Remove a family member (Family Head only)' })
+  async removeFamilyMember(@CurrentUser('id') userId: string, @Param('memberId') memberId: string) {
+    return this.usersService.removeFamilyMember(userId, memberId);
   }
 
   @Post()

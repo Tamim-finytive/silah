@@ -38,6 +38,8 @@ model User {
   specialSchedules       SpecialSchedule[]       @relation("ScheduleCreator")
   ramadanDaySchedules    RamadanDaySchedule[]    @relation("RamadanScheduleCreator")
   reviewedSupportRequests SupportRequest[]       @relation("SupportRequestReviewer")
+  familyMembers          FamilyMember[]          @relation("FamilyHeadMembers")
+  familyMemberOf         FamilyMember[]          @relation("LinkedFamilyMembership")
 
   @@index([phone], map: "idx_users_phone")
   @@map("users")
@@ -385,6 +387,37 @@ model OtpVerification {
 
   @@index([phone, isUsed], map: "idx_otp_phone_used")
   @@map("otp_verifications")
+}
+
+model FamilyMember {
+  id           String             @id @default(uuid()) @db.Uuid
+  familyHeadId String             @map("family_head_id") @db.Uuid
+  memberUserId String?            @map("member_user_id") @db.Uuid
+  name         String             @db.VarChar(100)
+  phone        String?            @db.VarChar(20)
+  relationship FamilyRelationship
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  familyHead   User               @relation("FamilyHeadMembers", fields: [familyHeadId], references: [id], onDelete: Cascade)
+  memberUser   User?              @relation("LinkedFamilyMembership", fields: [memberUserId], references: [id], onDelete: SetNull)
+
+  @@index([familyHeadId], map: "idx_family_members_head")
+  @@index([memberUserId], map: "idx_family_members_user")
+  @@index([phone], map: "idx_family_members_phone")
+  @@map("family_members")
+}
+
+enum FamilyRelationship {
+  SPOUSE
+  SON
+  DAUGHTER
+  FATHER
+  MOTHER
+  BROTHER
+  SISTER
+  GRANDFATHER
+  GRANDMOTHER
+  OTHER
 }
 
 enum Language {

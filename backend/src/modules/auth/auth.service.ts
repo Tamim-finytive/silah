@@ -82,6 +82,7 @@ export class AuthService {
       throw new UnauthorizedException('This account has been disabled');
     }
 
+    await this.autoLinkSandhaRecords(user.id, user.phone);
     const tokens = await this.generateTokens(user.id, user.phone, user.isSuperAdmin);
 
     return {
@@ -108,29 +109,47 @@ export class AuthService {
   }
 
   async register(dto: RegisterUserDto) {
-    const phone = this.otpService.normalizePhone(dto.phone);
+    const raw10 = dto.phone.trim().replace(/\D/g, '').slice(-10);
+    const normalized = raw10.length === 10 ? `+91${raw10}` : this.otpService.normalizePhone(dto.phone);
 
-    const user = await this.prisma.user.upsert({
-      where: { phone },
-      update: {
-        name: dto.name,
-        address: dto.address,
-        isOnboarded: true,
-        isActive: true,
-      },
-      create: {
-        phone,
-        name: dto.name,
-        address: dto.address,
-        isOnboarded: true,
-        isSuperAdmin: false,
-        isActive: true,
-      },
-      include: {
-        masjidAdmins: { include: { role: true, masjid: true } },
-        memberships: true,
+    const existing = await this.prisma.user.findFirst({
+      where: {
+        OR: [
+          { phone: normalized },
+          { phone: raw10 },
+          { phone: dto.phone.trim() },
+        ],
       },
     });
+
+    const user = existing
+      ? await this.prisma.user.update({
+          where: { id: existing.id },
+          data: {
+            name: dto.name,
+            address: dto.address,
+            isOnboarded: true,
+            isActive: true,
+          },
+          include: {
+            masjidAdmins: { include: { role: true, masjid: true } },
+            memberships: true,
+          },
+        })
+      : await this.prisma.user.create({
+          data: {
+            phone: normalized,
+            name: dto.name,
+            address: dto.address,
+            isOnboarded: true,
+            isSuperAdmin: false,
+            isActive: true,
+          },
+          include: {
+            masjidAdmins: { include: { role: true, masjid: true } },
+            memberships: true,
+          },
+        });
 
     await this.autoLinkSandhaRecords(user.id, user.phone);
     const tokens = await this.generateTokens(user.id, user.phone, user.isSuperAdmin);
@@ -180,17 +199,23 @@ export class AuthService {
   }
 
   async verifyOtp(dto: VerifyOtpDto) {
-    const phone = this.otpService.normalizePhone(dto.phone);
+    const raw10 = dto.phone.trim().replace(/\D/g, '').slice(-10);
+    const normalized = raw10.length === 10 ? `+91${raw10}` : this.otpService.normalizePhone(dto.phone);
     await this.otpService.verifyOtp(dto.phone, dto.otp);
 
-
     // Find or create user by mobile number
-    let user = await this.prisma.user.findUnique({
-      where: { phone },
+    let user = await this.prisma.user.findFirst({
+      where: {
+        OR: [
+          { phone: normalized },
+          { phone: raw10 },
+          { phone: dto.phone.trim() },
+        ],
+      },
       include: {
         memberships: true,
         masjidAdmins: {
-          include: { role: true },
+          include: { role: true, masjid: true },
         },
       },
     });
@@ -204,7 +229,7 @@ export class AuthService {
       isNewUser = true;
       user = await this.prisma.user.create({
         data: {
-          phone,
+          phone: normalized,
           name: 'User',
           isSuperAdmin: false,
           isActive: true,
@@ -216,7 +241,7 @@ export class AuthService {
           },
         },
       });
-      this.logger.log(`Created new user with mobile: ${phone}`);
+      this.logger.log(`Created new user with mobile: ${normalized}`);
     }
 
     // Auto-link Sandha records by phone number
@@ -230,10 +255,14 @@ export class AuthService {
         id: user.id,
         phone: user.phone,
         name: user.name,
+        address: user.address,
         language: user.language,
         isOnboarded: user.isOnboarded,
         isSuperAdmin: user.isSuperAdmin,
         hasMasjid: user.memberships.length > 0,
+        primaryMasjidId:
+          user.memberships.find((m) => m.isPrimary)?.masjidId ??
+          user.memberships[0]?.masjidId,
         adminRoles: user.masjidAdmins.map((ma: any) => ({
           masjidId: ma.masjidId,
           masjidName: ma.masjid?.name,
@@ -326,6 +355,25 @@ export class AuthService {
       }
     } catch (e) {
       this.logger.error(`Error during Sandha auto-link: ${e.message}`);
+    }
+
+    // Also auto-link any FamilyMember record referencing this user's phone number
+    try {
+      const digits = phone.replace(/\D/g, '');
+      const raw10 = digits.length >= 10 ? digits.slice(-10) : digits;
+      await this.prisma.familyMember.updateMany({
+        where: {
+          memberUserId: null,
+          NOT: { familyHeadId: userId },
+          OR: [
+            { phone },
+            ...(raw10.length === 10 ? [{ phone: raw10 }, { phone: `+91${raw10}` }] : []),
+          ],
+        },
+        data: { memberUserId: userId },
+      });
+    } catch (e) {
+      this.logger.error(`Error during family member auto-link: ${e.message}`);
     }
   }
 }

@@ -501,3 +501,41 @@ This section provides the end-to-end technical reference and operational handoff
 - **Super Admin Workflow**:
   - Global overview of financial platform health and active adoption without interfering in local masjid collections.
   - Deep-dive into specific masjids during audit, approval, or support requests.
+
+## Login SIM Phone Number Dropdown (2026-12-13)
+
+- `OtpLoginScreen` (`app/lib/features/auth/presentation/screens/otp_login_screen.dart`) now loads SIM phone numbers on Android via the `silah/device` `MethodChannel` (`getSimPhoneNumbers`) and displays them directly in a `DropdownButtonFormField<String>` on the login page instead of the previous broken `silah/sim` dialog.
+- Dropdown items and the selected value render only the formatted phone number (no flag emoji, SIM icon, or SIM/carrier label), plus an `Enter another number` option and automatic text-field fallback when no SIM numbers are detected, permission is denied, or on non-Android platforms.
+- `MainActivity.kt` (`app/android/app/src/main/kotlin/com/finytive/silah/MainActivity.kt`) requests `READ_PHONE_STATE` and `READ_PHONE_NUMBERS` (declared in `app/android/app/src/main/AndroidManifest.xml`), reads active subscriptions via `SubscriptionManager` (`getPhoneNumber` on API 33+, `info.number` / `createForSubscriptionId(...).line1Number` fallbacks) and `TelephonyManager.line1Number`, and normalizes/deduplicates numbers before returning `{ permissionGranted, numbers }`.
+
+## Adhan Test Toggle & Announcement Voice Readout (2026-12-13)
+
+- `NotificationService.isTestAlarmMode` (`app/lib/core/services/notification_service.dart`) is set to `false` for normal daily prayer-time Adhan scheduling; switching it to `true` schedules a single 1-minute test alarm via `NotificationService.setPrayerAlarmsEnabled`.
+- Announcement notifications (`MASJID_NOTICE` and `BROADCAST`) are sent by `FirebaseService.sendPushNotification` (`backend/src/common/firebase/firebase.service.ts`) as Android data-only (`priority: 'high'`, no top-level `notification` block) with APNs `aps.alert` for iOS.
+- On Android, `SilahFirebaseMessagingService.onMessageReceived` speaks both heading and message body sequentially via `TtsManager.speakAnnouncement` (with Tamil `ta-IN` detection per part, `AudioAttributes.USAGE_MEDIA`, and 5s deduplication) across foreground, background, and killed states, while `firebaseMessagingBackgroundHandler` displays the local notification with tap payload and `getNotificationAppLaunchDetails()` handles cold-start navigation.
+- On iOS, `AppDelegate.swift` registers `silah/tts` using `AVSpeechSynthesizer` and `NotificationService` triggers `speakAnnouncement` for foreground `MASJID_NOTICE`/`BROADCAST` pushes (iOS background/killed TTS remains restricted by iOS).
+
+## OTP SMS Authentication & Auto-Read (2026-12-17)
+
+- `POST /v1/auth/otp/send` (`AuthController` -> `AuthService` -> `OtpService` + `SmsService` in `backend/src/modules/auth/sms/sms.service.ts`) generates a cryptographically random 6-digit OTP, persists it in `otp_verifications` with 5-minute expiry (`expiresAt = now + 5m`), invalidates prior unused OTPs for that phone, and dispatches SMS via `POST https://sms.nettyfish.com/api/v2/SendSMS`.
+- Nettyfish SMS payload uses `SenderId`, `ValidityPeriod` (`5m` by default), `MobileNumbers` (10-digit mobile number without `91`/`+`), `ApiKey`, `ClientId`, and `Message` matching the DLT template: `Dear User. Use {#var#} as your Silah login code. This OTP is valid for 5 minutes. Never share it with anyone, even if they claim to be from Silah.By FINYTIVE`.
+- Configure `NETTYFISH_API_URL`, `NETTYFISH_SENDER_ID`, `NETTYFISH_API_KEY`, `NETTYFISH_CLIENT_ID`, and `NETTYFISH_VALIDITY_PERIOD` in `backend/.env` / deployment secrets. Never commit credentials. In non-production when credentials are empty, external dispatch is skipped with a warning and `debugOtp` is returned for local testing; in production missing credentials throw `503`.
+- `OtpService.verifyOtp` enforces 5-minute expiry and up to 5 invalid attempts on the latest unused OTP record (`OTP is invalid` on mismatch). `AuthService.verifyOtp` matches normalized/10-digit/raw phone formats, auto-links Sandha records, and returns JWT tokens and user/role state.
+- Flutter `OtpLoginScreen` starts `SmsOtpService` (`app/lib/core/services/sms_otp_service.dart`), calls `ApiService.instance.sendOtp(phone)`, and navigates to `OtpVerificationScreen` (`app/lib/features/auth/presentation/screens/otp_verification_screen.dart`).
+- `OtpVerificationScreen` displays a live 5-minute countdown timer (`MM:SS`) and 30-second resend cooldown, receives incoming SMS OTPs on Android via the `silah/sms` `MethodChannel` (`MainActivity.kt` `BroadcastReceiver` with `RECEIVE_SMS` permission), auto-fills the 6-digit input, and auto-validates via `POST /v1/auth/otp/verify` before routing to `SuperAdminDashboardScreen`, `AdminDashboardScreen`, `OnboardingScreen` (new/un-onboarded users), or `HomeScreen`.
+
+- Android Qibla compass readings now stream from `EventChannel('silah/compass_events')` in `MainActivity.kt` (`NativeCompassStreamHandler`) instead of `flutter_compass_v2` on Android, eliminating `D/FlutterCompass: Compass sensor is unreliable, device calibration is needed.` logcat spam while keeping `FlutterCompass` for iOS.
+
+- Android `MASJID_NOTICE` and `BROADCAST` data-only FCM pushes now also post their high-priority status-bar notification directly in `SilahFirebaseMessagingService.kt` (channel `silah_announcements`, `ic_stat_silah`, tap `PendingIntent` routed via `MainActivity` -> `silah/device`) so status-bar delivery does not depend on waking a Dart background isolate; `NotificationService` skips duplicate Android display for those types and masks notification IDs to 32-bit signed integers. `NotificationService` also stores `silah_cached_fcm_project_id` and refreshes the cached FCM token if the Firebase project changes (`fireinthehole-7e1c8`).
+- OTP verification in Flutter is currently bypassed via `OtpLoginScreen.requireOtpVerification = false` (`app/lib/features/auth/presentation/screens/otp_login_screen.dart`), restoring `checkUser` -> `loginDirect` / `OnboardingScreen` for now; set `requireOtpVerification = true` to re-enable the Nettyfish SMS OTP flow.
+
+## Family Head, Family Members & Sandha Payment Restriction (2026-12-19)
+
+- Added `FamilyRelationship` enum (`SPOUSE`, `SON`, `DAUGHTER`, `FATHER`, `MOTHER`, `BROTHER`, `SISTER`, `GRANDFATHER`, `GRANDMOTHER`, `OTHER`) and `FamilyMember` model (`family_members` table) in `backend/prisma/schema.prisma`, plus repeatable SQL in `backend/prisma/manual-schema-updates/2026-12-19-family-members.sql` (with RLS enabled). Run the SQL against your database before deploying/testing against live DB.
+- Added authenticated endpoints in `UsersController` / `UsersService`:
+  - `GET /v1/users/family` returns `{ role: 'HEAD' | 'MEMBER', canPaySandha, familyHead, members }`.
+  - `POST /v1/users/family` adds a family member (`name`, `relationship`, optional `phone`) and auto-links `memberUserId` if an account already exists with that phone. Rejects linked family members adding members, self-phone links, duplicate phones, and linking an existing head of another household.
+  - `DELETE /v1/users/family/:memberId` removes a member (Family Head only).
+- `AuthService.autoLinkSandhaRecords` now also auto-links matching `family_members.member_user_id` rows when a user registers or signs in via `loginDirect` / `verifyOtp`.
+- `SandhaService.submitPaymentProof` enforces family-head-only payment via `assertCanPaySandhaAsFamilyHead(userId)`, throwing `403 Forbidden` if a linked family member attempts to submit a Sandha payment proof.
+- Flutter adds `FamilyMembersScreen` (`app/lib/features/family/presentation/screens/family_members_screen.dart`), linked from **My Profile** and the Drawer in `HomeScreen`. `SandhaScreen` loads `GET /v1/users/family`, displays the Family Head/Member banner, and hides/blocks **Pay with UPI** and **Upload receipt** for linked family members.

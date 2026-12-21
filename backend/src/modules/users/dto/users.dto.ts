@@ -1,6 +1,6 @@
-import { IsOptional, IsString, IsEnum, IsNotEmpty, IsBoolean } from 'class-validator';
+import { IsOptional, IsString, IsEnum, IsNotEmpty, IsBoolean, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Language } from '@prisma/client';
+import { FamilyRelationship, Language } from '@prisma/client';
 
 export class CreateUserDto {
   @ApiProperty({ example: '+919876543210' })
@@ -39,4 +39,27 @@ export class UpdateProfileDto {
   @IsOptional()
   @IsString()
   avatarUrl?: string;
+}
+
+export class AddFamilyMemberDto {
+  @ApiProperty({ example: 'Ayesha Begum' })
+  @IsNotEmpty()
+  @IsString()
+  name: string;
+
+  @ApiProperty({ enum: FamilyRelationship, example: FamilyRelationship.SPOUSE })
+  @IsNotEmpty()
+  @IsEnum(FamilyRelationship)
+  relationship: FamilyRelationship;
+
+  @ApiPropertyOptional({
+    example: '9876543210',
+    description: 'Optional 10-digit mobile number or E.164 number to link their Silah account',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^(\+?[1-9]\d{6,14}|\d{10})$/, {
+    message: 'Phone must be a valid 10-digit number or international format (e.g. 9876543210 or +919876543210)',
+  })
+  phone?: string;
 }
