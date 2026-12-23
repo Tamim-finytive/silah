@@ -134,6 +134,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                   controller: _addressController,
                   textCapitalization: TextCapitalization.words,
                   textInputAction: TextInputAction.done,
+                  onSubmitted: (_) {
+                    if (!_isLoading) _registerAndContinue();
+                  },
                   decoration: const InputDecoration(
                     labelText: 'Address (optional)',
                     prefixIcon: Icon(Icons.location_on_outlined),

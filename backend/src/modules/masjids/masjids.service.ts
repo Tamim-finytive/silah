@@ -194,6 +194,12 @@ export class MasjidsService {
         orderBy,
         include: {
           creator: { select: { id: true, name: true, phone: true } },
+          admins: {
+            include: {
+              user: { select: { id: true, name: true, phone: true } },
+              role: { select: { name: true } },
+            },
+          },
           _count: { select: { memberships: true, admins: true } },
         },
       }),
@@ -711,16 +717,113 @@ export class MasjidsService {
     return Array.from(masjidMap.values());
   }
 
+  private extractCoordsFromMapUrl(mapUrl?: string): { latitude?: number; longitude?: number } {
+    if (!mapUrl) return {};
+    const atMatch = mapUrl.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+    const qMatch = mapUrl.match(/(?:q|query|ll)=(-?\d+\.\d+)(?:%2C|,)(-?\d+\.\d+)/);
+    const genMatch = mapUrl.match(/(-?\d{1,2}\.\d{3,10})\s*,\s*(-?\d{1,3}\.\d{3,10})/);
+    const match = atMatch || qMatch || genMatch;
+    if (!match) return {};
+    return {
+      latitude: parseFloat(match[1]),
+      longitude: parseFloat(match[2]),
+    };
+  }
+
+  private async upsertMasjidAdminByPhone(masjidId: string, adminPhone: string, adminName?: string) {
+    const cleanPhone = adminPhone.trim().replace(/\D/g, '').slice(-10);
+    if (cleanPhone.length !== 10) {
+      throw new BadRequestException('Enter a valid 10-digit administrator mobile number');
+    }
+    const normalizedPhone = `+91${cleanPhone}`;
+    let adminUser = await this.prisma.user.findFirst({
+      where: { OR: [{ phone: normalizedPhone }, { phone: cleanPhone }] },
+    });
+    if (!adminUser && !adminName?.trim()) {
+      throw new BadRequestException('Enter the administrator name when adding a new mobile number');
+    }
+    if (!adminUser) {
+      adminUser = await this.prisma.user.create({
+        data: {
+          phone: normalizedPhone,
+          name: adminName!.trim(),
+          isOnboarded: true,
+          isActive: true,
+        } as any,
+      });
+    } else {
+      await this.prisma.user.update({
+        where: { id: adminUser.id },
+        data: {
+          phone: normalizedPhone,
+          isOnboarded: true,
+          ...(adminName && adminName.trim().length > 0 ? { name: adminName.trim() } : {}),
+        } as any,
+      });
+    }
+
+    const adminRole = await this.prisma.role.findUniqueOrThrow({
+      where: { name: RoleType.ADMIN },
+    });
+
+    await this.prisma.masjidAdmin.upsert({
+      where: {
+        idx_masjid_admins_unique: {
+          userId: adminUser.id,
+          masjidId,
+          roleId: adminRole.id,
+        },
+      },
+      update: {},
+      create: {
+        userId: adminUser.id,
+        masjidId,
+        roleId: adminRole.id,
+      },
+    });
+
+    await this.prisma.membership.upsert({
+      where: {
+        idx_memberships_unique: {
+          userId: adminUser.id,
+          masjidId,
+        },
+      },
+      update: {},
+      create: {
+        userId: adminUser.id,
+        masjidId,
+        isPrimary: true,
+      },
+    });
+
+    return adminUser;
+  }
+
   async update(id: string, dto: any) {
     const masjid = await this.prisma.masjid.findUnique({ where: { id } });
     if (!masjid) {
       throw new NotFoundException('Masjid not found');
     }
     const { adminName, adminPhone, ...updatePayload } = dto;
-    return this.prisma.masjid.update({
+    if ((updatePayload.latitude == null || updatePayload.longitude == null) && updatePayload.mapUrl) {
+      const coords = this.extractCoordsFromMapUrl(updatePayload.mapUrl);
+      if (coords.latitude != null && coords.longitude != null) {
+        updatePayload.latitude = coords.latitude;
+        updatePayload.longitude = coords.longitude;
+      }
+    }
+
+    const updated = await this.prisma.masjid.update({
       where: { id },
       data: updatePayload as any,
     });
+
+    if (typeof adminPhone === 'string' && adminPhone.trim().length > 0) {
+      await this.upsertMasjidAdminByPhone(id, adminPhone, adminName);
+    }
+
+    return updated;
   }
 
   async getMembers(masjidId: string) {

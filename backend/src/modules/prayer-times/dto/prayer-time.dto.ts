@@ -92,23 +92,23 @@ export class UpdatePrayerTimeRangeDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   endDate?: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty()
+  @IsNotEmpty()
   @IsString()
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
-  sunrise?: string;
+  sunrise: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty()
+  @IsNotEmpty()
   @IsString()
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
-  sunset?: string;
+  sunset: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty()
+  @IsNotEmpty()
   @IsString()
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
-  fajrAdhan?: string;
+  fajrAdhan: string;
 
   @ApiProperty()
   @IsNotEmpty()
@@ -116,11 +116,11 @@ export class UpdatePrayerTimeRangeDto {
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
   fajrJamaah: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty()
+  @IsNotEmpty()
   @IsString()
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
-  dhuhrAdhan?: string;
+  dhuhrAdhan: string;
 
   @ApiProperty()
   @IsNotEmpty()
@@ -128,11 +128,11 @@ export class UpdatePrayerTimeRangeDto {
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
   dhuhrJamaah: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty()
+  @IsNotEmpty()
   @IsString()
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
-  asrAdhan?: string;
+  asrAdhan: string;
 
   @ApiProperty()
   @IsNotEmpty()
@@ -140,11 +140,11 @@ export class UpdatePrayerTimeRangeDto {
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
   asrJamaah: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty()
+  @IsNotEmpty()
   @IsString()
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
-  maghribAdhan?: string;
+  maghribAdhan: string;
 
   @ApiProperty()
   @IsNotEmpty()
@@ -152,11 +152,11 @@ export class UpdatePrayerTimeRangeDto {
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
   maghribJamaah: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty()
+  @IsNotEmpty()
   @IsString()
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
-  ishaAdhan?: string;
+  ishaAdhan: string;
 
   @ApiProperty()
   @IsNotEmpty()

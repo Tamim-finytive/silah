@@ -103,7 +103,7 @@ class NotificationService {
   static const String _fcmUserKey = 'silah_cached_fcm_user_id';
   static const String _fcmProjectKey = 'silah_cached_fcm_project_id';
   static const String announcementChannelId = 'silah_announcements';
-  static const String _prayerAlarmChannelId = 'silah_adhan_alarm_v1';
+  static const String _prayerAlarmChannelId = 'silah_adhan_alarm_v2';
   static const String _prayerAlarmEnabledKey = 'silah_prayer_alarms_enabled';
   // Temporary test toggle: set to true to fire one Adhan alarm 1 minute after enabling.
   static const bool isTestAlarmMode = false;
@@ -290,10 +290,11 @@ class NotificationService {
         enableVibration: true,
         audioAttributesUsage: AudioAttributesUsage.alarm,
       );
-      await _localNotifications
+      final androidPlugin = _localNotifications
           .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.createNotificationChannel(prayerChannel);
+              AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.deleteNotificationChannel('silah_adhan_alarm_v1');
+      await androidPlugin?.createNotificationChannel(prayerChannel);
 
       // 2. Set background handler and native tap-launch bridge
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
@@ -570,6 +571,7 @@ class NotificationService {
     }
 
     await _requestNotificationPermission();
+    var scheduleMode = AndroidScheduleMode.exactAllowWhileIdle;
     if (Platform.isAndroid && android != null) {
       var exactAllowed = await android.canScheduleExactNotifications();
       if (exactAllowed != true) {
@@ -577,8 +579,10 @@ class NotificationService {
         exactAllowed = await android.canScheduleExactNotifications();
       }
       if (exactAllowed != true) {
-        throw StateError(
-            'Allow exact alarms in Android settings to schedule Adhan alerts.');
+        // On Android 14+ Play Store builds, SCHEDULE_EXACT_ALARM may still be
+        // pending user confirmation in Settings; fall back to inexact scheduling
+        // so Adhan alarms still schedule instead of failing.
+        scheduleMode = AndroidScheduleMode.inexactAllowWhileIdle;
       }
     }
     await _setLocalTimezone();
@@ -629,7 +633,7 @@ class NotificationService {
         _prayerNotificationDetails,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.wallClockTime,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        androidScheduleMode: scheduleMode,
         matchDateTimeComponents: DateTimeComponents.time,
       );
       scheduledCount++;

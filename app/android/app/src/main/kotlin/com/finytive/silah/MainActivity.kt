@@ -5,6 +5,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -18,23 +20,24 @@ import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
-import android.provider.Telephony
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.view.Display
 import android.view.Surface
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.google.android.gms.auth.api.phone.SmsRetriever
+import com.google.android.gms.common.api.CommonStatusCodes
+import com.google.android.gms.common.api.Status
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val SIM_PERMISSION_REQUEST_CODE = 4102
-        private const val SMS_PERMISSION_REQUEST_CODE = 4103
+        private const val SMS_CONSENT_REQUEST_CODE = 4103
     }
 
     private var pendingSimResult: MethodChannel.Result? = null
     private var pendingSimSingleMode: Boolean = false
-    private var pendingSmsResult: MethodChannel.Result? = null
     private var smsChannel: MethodChannel? = null
     private var deviceChannel: MethodChannel? = null
     private var smsReceiver: BroadcastReceiver? = null
@@ -146,8 +149,7 @@ class MainActivity : FlutterActivity() {
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "startSmsListener" -> {
-                        val requestPermission = call.argument<Boolean>("requestPermission") ?: true
-                        handleStartSmsListener(result, requestPermission)
+                        handleStartSmsListener(result)
                     }
                     "stopSmsListener" -> {
                         unregisterSmsReceiver()
@@ -222,20 +224,6 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == SMS_PERMISSION_REQUEST_CODE) {
-            val callback = pendingSmsResult ?: return
-            pendingSmsResult = null
-            val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.RECEIVE_SMS,
-            ) == PackageManager.PERMISSION_GRANTED ||
-                grantResults.any { it == PackageManager.PERMISSION_GRANTED }
-            if (granted) {
-                registerSmsReceiver()
-            }
-            callback.success(granted)
-            return
-        }
         if (requestCode != SIM_PERMISSION_REQUEST_CODE) return
 
         val callback = pendingSimResult ?: return
@@ -356,57 +344,69 @@ class MainActivity : FlutterActivity() {
         return results
     }
 
-    private fun handleStartSmsListener(
-        result: MethodChannel.Result,
-        requestPermission: Boolean,
-    ) {
-        val hasPermission = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECEIVE_SMS,
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (hasPermission) {
-            registerSmsReceiver()
-            result.success(true)
-            return
-        }
-
-        if (!requestPermission) {
+    private fun handleStartSmsListener(result: MethodChannel.Result) {
+        registerSmsReceiver()
+        try {
+            SmsRetriever.getClient(this).startSmsUserConsent(null)
+                .addOnSuccessListener { result.success(true) }
+                .addOnFailureListener {
+                    unregisterSmsReceiver()
+                    result.success(false)
+                }
+        } catch (_: Exception) {
+            unregisterSmsReceiver()
             result.success(false)
-            return
         }
-
-        pendingSmsResult?.success(false)
-        pendingSmsResult = result
-        ActivityCompat.requestPermissions(
-            this,
-            arrayOf(Manifest.permission.RECEIVE_SMS),
-            SMS_PERMISSION_REQUEST_CODE,
-        )
     }
 
     private fun registerSmsReceiver() {
         if (smsReceiver != null) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-                val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
-                if (messages.isNullOrEmpty()) return
-                val fullBody = messages.joinToString(separator = "") { it.messageBody ?: "" }
-                val otp = extractOtpFromSms(fullBody) ?: return
-                runOnUiThread {
-                    smsChannel?.invokeMethod("onOtpReceived", mapOf("otp" to otp))
+                if (intent?.action != SmsRetriever.SMS_RETRIEVED_ACTION) return
+                val extras = intent.extras ?: return
+                @Suppress("DEPRECATION")
+                val status = extras.get(SmsRetriever.EXTRA_STATUS) as? Status ?: return
+                if (status.statusCode == CommonStatusCodes.SUCCESS) {
+                    @Suppress("DEPRECATION")
+                    val consentIntent =
+                        extras.getParcelable<Intent>(SmsRetriever.EXTRA_CONSENT_INTENT) ?: return
+                    try {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(consentIntent, SMS_CONSENT_REQUEST_CODE)
+                    } catch (_: ActivityNotFoundException) {
+                        // User device cannot launch SMS consent sheet.
+                    }
                 }
             }
         }
-        val filter = IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION)
+        val filter = IntentFilter(SmsRetriever.SMS_RETRIEVED_ACTION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            registerReceiver(
+                receiver,
+                filter,
+                SmsRetriever.SEND_PERMISSION,
+                null,
+                Context.RECEIVER_EXPORTED,
+            )
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(receiver, filter)
+            registerReceiver(receiver, filter, SmsRetriever.SEND_PERMISSION, null)
         }
         smsReceiver = receiver
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == SMS_CONSENT_REQUEST_CODE && resultCode == Activity.RESULT_OK) {
+            val message = data?.getStringExtra(SmsRetriever.EXTRA_SMS_MESSAGE) ?: return
+            val otp = extractOtpFromSms(message) ?: return
+            runOnUiThread {
+                smsChannel?.invokeMethod("onOtpReceived", mapOf("otp" to otp))
+            }
+        }
     }
 
     private fun unregisterSmsReceiver() {

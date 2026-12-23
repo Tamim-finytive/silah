@@ -1,4 +1,5 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:masjid_namaz_app/core/constants/app_colors.dart';
 import 'package:masjid_namaz_app/core/constants/feature_flags.dart';
 import 'dart:async';
@@ -10,6 +11,7 @@ import 'package:masjid_namaz_app/core/network/api_service.dart';
 import 'package:masjid_namaz_app/core/services/notification_service.dart';
 import 'package:masjid_namaz_app/features/announcements/presentation/screens/announcements_screen.dart';
 import 'package:masjid_namaz_app/features/announcements/presentation/widgets/notice_audio_player.dart';
+import 'package:masjid_namaz_app/features/prayer_times/data/local_prayer_times_service.dart';
 import 'package:masjid_namaz_app/features/prayer_times/presentation/screens/home_screen.dart';
 import 'package:masjid_namaz_app/features/auth/presentation/screens/otp_login_screen.dart';
 import 'package:masjid_namaz_app/features/masjid/presentation/widgets/location_input_widget.dart';
@@ -17,6 +19,8 @@ import 'package:masjid_namaz_app/features/admin/presentation/screens/notice_edit
 import 'package:masjid_namaz_app/features/admin/presentation/screens/masjid_qr_screen.dart';
 import 'package:masjid_namaz_app/features/sandha/presentation/screens/sandha_management_screen.dart';
 import 'package:masjid_namaz_app/features/sandha/presentation/screens/sandha_settings_screen.dart';
+
+enum _TimeAmPmRule { any, amOnly, pmOnly }
 
 class AdminDashboardScreen extends StatefulWidget {
   final String? masjidId;
@@ -27,7 +31,8 @@ class AdminDashboardScreen extends StatefulWidget {
   State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
 }
 
-class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
+class _AdminDashboardScreenState extends State<AdminDashboardScreen>
+    with WidgetsBindingObserver {
   static const _storage = FlutterSecureStorage();
   static const _lastAdminMasjidKey = 'last_selected_admin_masjid_id';
   static const _lastAdminMasjidNameKey = 'last_selected_admin_masjid_name';
@@ -66,6 +71,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _masjidId = widget.masjidId;
     _masjidName = widget.masjidName;
     _inactiveMasjidSubscription =
@@ -117,7 +123,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted && _masjidId != null) {
+      _loadMasjidData();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _notificationSubscription?.cancel();
     _inactiveMasjidSubscription?.cancel();
     _prayerTabScrollController.dispose();
@@ -847,9 +861,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               child: const Text('Cancel')),
           FilledButton(
             onPressed: () async {
-              if (sehri.text.trim().isEmpty || iftar.text.trim().isEmpty)
+              if (sehri.text.trim().isEmpty || iftar.text.trim().isEmpty) {
+                ScaffoldMessenger.of(dialogContext).showSnackBar(
+                  const SnackBar(
+                      content: Text('Please select both Sehri and Iftar times.')),
+                );
                 return;
-              Navigator.pop(dialogContext);
+              }
               try {
                 final id = _masjidId;
                 if (id == null) return;
@@ -861,13 +879,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     if (notes.text.trim().isNotEmpty) 'notes': notes.text.trim()
                   },
                 ]);
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
                 await _loadScheduleCalendar(id);
                 if (mounted)
                   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
                       content: Text('Alhamdulillah! Fasting times saved.')));
               } catch (error) {
-                if (mounted)
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                if (dialogContext.mounted)
+                  ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(
                       content: Text(ApiService.getErrorMessage(error))));
               }
             },
@@ -1299,92 +1318,133 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   void _showCreateMasjidDialog() {
+    final formKey = GlobalKey<FormState>();
     final nameCtrl = TextEditingController();
     final cityCtrl = TextEditingController();
     final addrCtrl = TextEditingController();
     final latCtrl = TextEditingController();
     final lngCtrl = TextEditingController();
     final mapUrlCtrl = TextEditingController();
+    bool isSaving = false;
+    String? dialogError;
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text('Register New Masjid'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                  controller: nameCtrl,
-                  decoration:
-                      const InputDecoration(labelText: 'Masjid Name *')),
-              const SizedBox(height: 12),
-              TextField(
-                  controller: cityCtrl,
-                  decoration: const InputDecoration(labelText: 'City *')),
-              const SizedBox(height: 12),
-              TextField(
-                  controller: addrCtrl,
-                  decoration: const InputDecoration(labelText: 'Address *')),
-              const SizedBox(height: 12),
-              LocationInputWidget(
-                latController: latCtrl,
-                lngController: lngCtrl,
-                mapUrlController: mapUrlCtrl,
-                masjidNameController: nameCtrl,
-                cityController: cityCtrl,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: const Text('Register New Masjid'),
+          content: Form(
+            key: formKey,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: nameCtrl,
+                    textInputAction: TextInputAction.next,
+                    decoration:
+                        const InputDecoration(labelText: 'Masjid Name *'),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'Masjid name is required'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: cityCtrl,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(labelText: 'City *'),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'City is required'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: addrCtrl,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(labelText: 'Address *'),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'Address is required'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  LocationInputWidget(
+                    latController: latCtrl,
+                    lngController: lngCtrl,
+                    mapUrlController: mapUrlCtrl,
+                    masjidNameController: nameCtrl,
+                    cityController: cityCtrl,
+                  ),
+                  if (dialogError != null) ...[
+                    const SizedBox(height: 12),
+                    Text(dialogError!,
+                        style: TextStyle(
+                            color: Colors.red.shade700, fontSize: 12)),
+                  ],
+                ],
               ),
-            ],
+            ),
           ),
+          actions: [
+            TextButton(
+                onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white),
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      if (!(formKey.currentState?.validate() ?? false)) return;
+                      setDialogState(() {
+                        isSaving = true;
+                        dialogError = null;
+                      });
+                      try {
+                        final response = await ApiService.instance.createMasjid(
+                          name: nameCtrl.text.trim(),
+                          city: cityCtrl.text.trim(),
+                          address: addrCtrl.text.trim(),
+                          latitude: double.tryParse(latCtrl.text),
+                          longitude: double.tryParse(lngCtrl.text),
+                          mapUrl: mapUrlCtrl.text.trim().isEmpty
+                              ? null
+                              : mapUrlCtrl.text.trim(),
+                        );
+                        final data =
+                            response['data'] as Map<String, dynamic>? ??
+                                response;
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(data['message']?.toString() ??
+                                'Alhamdulillah! Masjid request submitted for review.'),
+                          ));
+                        }
+                        await _loadMasjidData();
+                      } catch (e) {
+                        setDialogState(() {
+                          isSaving = false;
+                          dialogError = ApiService.getErrorMessage(e);
+                        });
+                      }
+                    },
+              child: isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Text('Create'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white),
-            onPressed: () async {
-              if (nameCtrl.text.isEmpty ||
-                  cityCtrl.text.isEmpty ||
-                  addrCtrl.text.isEmpty) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                    content: Text('Please fill required fields')));
-                return;
-              }
-              Navigator.pop(ctx);
-              try {
-                final response = await ApiService.instance.createMasjid(
-                  name: nameCtrl.text.trim(),
-                  city: cityCtrl.text.trim(),
-                  address: addrCtrl.text.trim(),
-                  latitude: double.tryParse(latCtrl.text),
-                  longitude: double.tryParse(lngCtrl.text),
-                  mapUrl: mapUrlCtrl.text.trim().isEmpty
-                      ? null
-                      : mapUrlCtrl.text.trim(),
-                );
-                final data =
-                    response['data'] as Map<String, dynamic>? ?? response;
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text(data['message']?.toString() ??
-                        'Alhamdulillah! Masjid request submitted for review.'),
-                  ));
-                }
-                await _loadMasjidData();
-              } catch (e) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(ApiService.getErrorMessage(e))));
-                }
-              }
-            },
-            child: const Text('Create'),
-          ),
-        ],
       ),
     );
   }
@@ -1565,92 +1625,131 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final selectedDate = DateTime(_selectedScheduleDate.year,
         _selectedScheduleDate.month, _selectedScheduleDate.day);
     final dateStr = _calendarDateKey(selectedDate);
-    final adhanCtrl = TextEditingController(text: currentAdhan ?? '');
-    final jamaahCtrl = TextEditingController(text: currentJamaah ?? '');
+    final defaults = _fallbackLocalTimings();
+    final adhanCtrl = TextEditingController(
+        text: (currentAdhan != null && currentAdhan.trim().isNotEmpty)
+            ? currentAdhan.trim()
+            : (defaults['${prayerKey}Adhan'] ?? ''));
+    final jamaahCtrl = TextEditingController(
+        text: (currentJamaah != null && currentJamaah.trim().isNotEmpty)
+            ? currentJamaah.trim()
+            : (defaults['${prayerKey}Jamaah'] ?? ''));
+    final amPmRule =
+        prayerKey == 'fajr' ? _TimeAmPmRule.amOnly : _TimeAmPmRule.pmOnly;
+    final formKey = GlobalKey<FormState>();
+    bool isSaving = false;
+    String? dialogError;
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            const Icon(Icons.edit_calendar, color: AppColors.primary),
-            const SizedBox(width: 8),
-            Text('Edit $prayerName Time',
-                style:
-                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Date: $dateStr',
-                style: const TextStyle(fontSize: 12, color: Colors.grey)),
-            const SizedBox(height: 16),
-            _buildTimePickerInput(ctx, adhanCtrl, '$prayerName Adhan Time'),
-            const SizedBox(height: 14),
-            _buildTimePickerInput(ctx, jamaahCtrl, '$prayerName Jamaah Time',
-                isRequired: true),
-          ],
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
-            ),
-            onPressed: () async {
-              if (_masjidId == null) return;
-              Navigator.pop(ctx);
-              try {
-                final adhanVal = adhanCtrl.text.trim();
-                final jamaahVal = jamaahCtrl.text.trim();
-
-                setState(() {
-                  _todayPrayerTimes = {
-                    ...?_todayPrayerTimes,
-                    '${prayerKey}Adhan': adhanVal,
-                    '${prayerKey}Jamaah': jamaahVal,
-                  };
-                  if (dateStr == _calendarDateKey(DateTime.now())) {
-                    _dashboardPrayerTimes = {
-                      ...?_dashboardPrayerTimes,
-                      '${prayerKey}Adhan': adhanVal,
-                      '${prayerKey}Jamaah': jamaahVal,
-                    };
-                  }
-                });
-
-                await ApiService.instance.updatePrayerTimes(_masjidId!, {
-                  'date': dateStr,
-                  '${prayerKey}Adhan': adhanVal,
-                  '${prayerKey}Jamaah': jamaahVal,
-                });
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                          'Alhamdulillah! $prayerName timing updated to $jamaahVal.'),
-                      backgroundColor: AppColors.primary,
-                    ),
-                  );
-                }
-                _loadMasjidData();
-              } catch (e) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(ApiService.getErrorMessage(e))));
-                }
-              }
-            },
-            child: const Text('Save Timing'),
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: [
+              const Icon(Icons.edit_calendar, color: AppColors.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text('Edit $prayerName Time',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 16)),
+              ),
+            ],
           ),
-        ],
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Date: $dateStr',
+                    style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                const SizedBox(height: 16),
+                _buildTimePickerInput(
+                  ctx,
+                  adhanCtrl,
+                  '$prayerName Adhan Time',
+                  isRequired: true,
+                  amPmRule: amPmRule,
+                ),
+                const SizedBox(height: 14),
+                _buildTimePickerInput(
+                  ctx,
+                  jamaahCtrl,
+                  '$prayerName Jamaah Time',
+                  isRequired: true,
+                  amPmRule: amPmRule,
+                ),
+                if (dialogError != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    dialogError!,
+                    style: const TextStyle(color: Colors.red, fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      if (_masjidId == null) return;
+                      if (!(formKey.currentState?.validate() ?? false)) return;
+                      setDialogState(() {
+                        isSaving = true;
+                        dialogError = null;
+                      });
+                      try {
+                        final adhanVal = adhanCtrl.text.trim();
+                        final jamaahVal = jamaahCtrl.text.trim();
+
+                        await ApiService.instance.updatePrayerTimes(_masjidId!, {
+                          'date': dateStr,
+                          '${prayerKey}Adhan': adhanVal,
+                          '${prayerKey}Jamaah': jamaahVal,
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                  'Alhamdulillah! $prayerName timing updated to $jamaahVal.'),
+                              backgroundColor: AppColors.primary,
+                            ),
+                          );
+                        }
+                        await _loadMasjidData();
+                      } catch (e) {
+                        setDialogState(() {
+                          isSaving = false;
+                          dialogError = ApiService.getErrorMessage(e);
+                        });
+                      }
+                    },
+              child: isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Text('Save Timing'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2107,12 +2206,177 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
+  Map<String, String> _fallbackLocalTimings() => const {
+        'sunrise': '06:15',
+        'sunset': '18:10',
+        'fajrAdhan': '05:00',
+        'fajrJamaah': '05:25',
+        'dhuhrAdhan': '12:20',
+        'dhuhrJamaah': '12:35',
+        'asrAdhan': '15:45',
+        'asrJamaah': '16:00',
+        'maghribAdhan': '18:10',
+        'maghribJamaah': '18:15',
+        'ishaAdhan': '19:30',
+        'ishaJamaah': '19:45',
+        'jummahKhutbah': '12:30',
+        'jummahJamaah': '13:00',
+      };
+
+  String? _addMinutesTo24h(String? hhmm, int offsetMinutes) {
+    if (hhmm == null || !hhmm.contains(':')) return null;
+    final parts = hhmm.split(':');
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null) return null;
+    final total = (h * 60 + m + offsetMinutes) % (24 * 60);
+    return '${(total ~/ 60).toString().padLeft(2, '0')}:${(total % 60).toString().padLeft(2, '0')}';
+  }
+
+  bool _matchesAmPmRule(String value, _TimeAmPmRule rule) {
+    final parts = value.trim().split(':');
+    if (parts.length < 2) return false;
+    final hour = int.tryParse(parts[0]);
+    if (hour == null) return false;
+    if (rule == _TimeAmPmRule.amOnly) return hour < 12;
+    if (rule == _TimeAmPmRule.pmOnly) return hour >= 12;
+    return true;
+  }
+
+  Future<Map<String, String>?> _fetchLocalTimingsForMasjid(DateTime date) async {
+    try {
+      double? lat = double.tryParse(
+          _masjidDetails?['latitude']?.toString() ?? '');
+      double? lng = double.tryParse(
+          _masjidDetails?['longitude']?.toString() ?? '');
+      if (lat == null || lng == null) {
+        final perm = await Geolocator.checkPermission();
+        if (perm == LocationPermission.always ||
+            perm == LocationPermission.whileInUse) {
+          final pos = await Geolocator.getCurrentPosition(
+            locationSettings:
+                const LocationSettings(timeLimit: Duration(seconds: 4)),
+          );
+          lat = pos.latitude;
+          lng = pos.longitude;
+        }
+      }
+      if (lat == null || lng == null) return null;
+      final fetched = await LocalPrayerTimesService.fetchDaily(
+        latitude: lat,
+        longitude: lng,
+        date: date,
+      );
+      final result = <String, String>{};
+      void putIfValid(String key, String? val, _TimeAmPmRule rule) {
+        if (val != null && _matchesAmPmRule(val, rule)) {
+          result[key] = val;
+        }
+      }
+
+      putIfValid('sunrise', fetched['sunrise']?.toString(), _TimeAmPmRule.amOnly);
+      putIfValid('sunset', fetched['sunset']?.toString(), _TimeAmPmRule.pmOnly);
+      putIfValid('fajrAdhan', fetched['fajrAdhan']?.toString(), _TimeAmPmRule.amOnly);
+      putIfValid(
+          'fajrJamaah',
+          _addMinutesTo24h(fetched['fajrAdhan']?.toString(), 25),
+          _TimeAmPmRule.amOnly);
+      putIfValid('dhuhrAdhan', fetched['dhuhrAdhan']?.toString(), _TimeAmPmRule.pmOnly);
+      putIfValid(
+          'dhuhrJamaah',
+          _addMinutesTo24h(fetched['dhuhrAdhan']?.toString(), 15),
+          _TimeAmPmRule.pmOnly);
+      putIfValid('asrAdhan', fetched['asrAdhan']?.toString(), _TimeAmPmRule.pmOnly);
+      putIfValid(
+          'asrJamaah',
+          _addMinutesTo24h(fetched['asrAdhan']?.toString(), 15),
+          _TimeAmPmRule.pmOnly);
+      putIfValid(
+          'maghribAdhan', fetched['maghribAdhan']?.toString(), _TimeAmPmRule.pmOnly);
+      putIfValid(
+          'maghribJamaah',
+          _addMinutesTo24h(fetched['maghribAdhan']?.toString(), 5),
+          _TimeAmPmRule.pmOnly);
+      putIfValid('ishaAdhan', fetched['ishaAdhan']?.toString(), _TimeAmPmRule.pmOnly);
+      putIfValid(
+          'ishaJamaah',
+          _addMinutesTo24h(fetched['ishaAdhan']?.toString(), 15),
+          _TimeAmPmRule.pmOnly);
+      putIfValid(
+          'jummahKhutbah',
+          _addMinutesTo24h(fetched['dhuhrAdhan']?.toString(), 10),
+          _TimeAmPmRule.pmOnly);
+      putIfValid(
+          'jummahJamaah',
+          _addMinutesTo24h(fetched['dhuhrAdhan']?.toString(), 30),
+          _TimeAmPmRule.pmOnly);
+      return result;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Widget _buildTimePickerInput(
-      BuildContext ctx, TextEditingController ctrl, String label,
-      {bool isRequired = false}) {
-    return TextField(
+    BuildContext ctx,
+    TextEditingController ctrl,
+    String label, {
+    bool isRequired = false,
+    _TimeAmPmRule amPmRule = _TimeAmPmRule.any,
+    VoidCallback? onUserEdited,
+  }) {
+    Future<void> pickTime() async {
+      final parts = ctrl.text.split(':');
+      final fallbackHour = amPmRule == _TimeAmPmRule.amOnly ? 5 : 12;
+      final initialTime = TimeOfDay(
+        hour: int.tryParse(parts.first) ?? fallbackHour,
+        minute: parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0,
+      );
+      final picked =
+          await showTimePicker(context: ctx, initialTime: initialTime);
+      if (picked == null) return;
+      if (amPmRule == _TimeAmPmRule.amOnly && picked.hour >= 12) {
+        if (ctx.mounted) {
+          ScaffoldMessenger.of(ctx).showSnackBar(
+            SnackBar(
+              content: Text('$label must be an AM time (before 12:00 PM).'),
+              backgroundColor: Colors.red.shade700,
+            ),
+          );
+        }
+        return;
+      }
+      if (amPmRule == _TimeAmPmRule.pmOnly && picked.hour < 12) {
+        if (ctx.mounted) {
+          ScaffoldMessenger.of(ctx).showSnackBar(
+            SnackBar(
+              content: Text('$label must be a PM time (12:00 PM or later).'),
+              backgroundColor: Colors.red.shade700,
+            ),
+          );
+        }
+        return;
+      }
+      final h = picked.hour.toString().padLeft(2, '0');
+      final m = picked.minute.toString().padLeft(2, '0');
+      ctrl.text = '$h:$m';
+      onUserEdited?.call();
+    }
+
+    return TextFormField(
       controller: ctrl,
       readOnly: true,
+      onTap: pickTime,
+      validator: (value) {
+        final v = value?.trim() ?? '';
+        if (isRequired && v.isEmpty) {
+          return 'Required';
+        }
+        if (v.isNotEmpty && !_matchesAmPmRule(v, amPmRule)) {
+          return amPmRule == _TimeAmPmRule.amOnly ? 'Must be AM' : 'Must be PM';
+        }
+        return null;
+      },
+      autovalidateMode: AutovalidateMode.onUserInteraction,
       decoration: InputDecoration(
         labelText: isRequired ? '$label *' : label,
         labelStyle: const TextStyle(fontSize: 12),
@@ -2122,20 +2386,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
         suffixIcon: IconButton(
           icon: const Icon(Icons.schedule, size: 18),
-          onPressed: () async {
-            final parts = ctrl.text.split(':');
-            final initialTime = TimeOfDay(
-              hour: int.tryParse(parts.first) ?? 12,
-              minute: parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0,
-            );
-            final picked =
-                await showTimePicker(context: ctx, initialTime: initialTime);
-            if (picked != null) {
-              final h = picked.hour.toString().padLeft(2, '0');
-              final m = picked.minute.toString().padLeft(2, '0');
-              ctrl.text = '$h:$m';
-            }
-          },
+          onPressed: pickTime,
         ),
       ),
     );
@@ -2181,492 +2432,556 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  void _showFullPrayerTimesDialog() {
+  void _showFullPrayerTimesDialog({
+    DateTimeRange? initialRange,
+    bool forceDateRange = false,
+  }) {
     final bool isCreating = _todayPrayerTimes == null ||
         _todayPrayerTimes!['fajrJamaah'] == null ||
         _todayPrayerTimes!['fajrJamaah'].toString().trim().isEmpty;
 
-    final dateStr = _calendarDateKey(_selectedScheduleDate);
-    DateTime startDate = DateTime.tryParse(
+    DateTime startDate = initialRange?.start ??
+        DateTime.tryParse(
           _todayPrayerTimes?['startDate']?.toString() ?? '',
         ) ??
         _selectedScheduleDate;
-    DateTime? endDate = DateTime.tryParse(
-      _todayPrayerTimes?['endDate']?.toString() ?? '',
-    );
-    bool appliesUntilChanged =
-        _todayPrayerTimes?['startDate'] != null && endDate == null;
-    final sunriseCtrl =
-        TextEditingController(text: _todayPrayerTimes?['sunrise'] ?? '');
-    final sunsetCtrl =
-        TextEditingController(text: _todayPrayerTimes?['sunset'] ?? '');
+    DateTime? endDate = initialRange?.end ??
+        DateTime.tryParse(
+          _todayPrayerTimes?['endDate']?.toString() ?? '',
+        );
+    if (forceDateRange && endDate == null) {
+      endDate = startDate;
+    }
+    bool appliesUntilChanged = forceDateRange
+        ? false
+        : (_todayPrayerTimes?['startDate'] != null && endDate == null);
 
-    final fajrACtrl =
-        TextEditingController(text: _todayPrayerTimes?['fajrAdhan'] ?? '');
-    final fajrJCtrl =
-        TextEditingController(text: _todayPrayerTimes?['fajrJamaah'] ?? '');
+    final defaults = _fallbackLocalTimings();
+    String initialValue(String key) {
+      final existing = _todayPrayerTimes?[key]?.toString().trim() ?? '';
+      if (existing.isNotEmpty) return existing;
+      return defaults[key] ?? '';
+    }
 
-    final dhuhrACtrl =
-        TextEditingController(text: _todayPrayerTimes?['dhuhrAdhan'] ?? '');
-    final dhuhrJCtrl =
-        TextEditingController(text: _todayPrayerTimes?['dhuhrJamaah'] ?? '');
-
-    final asrACtrl =
-        TextEditingController(text: _todayPrayerTimes?['asrAdhan'] ?? '');
-    final asrJCtrl =
-        TextEditingController(text: _todayPrayerTimes?['asrJamaah'] ?? '');
-
+    final sunriseCtrl = TextEditingController(text: initialValue('sunrise'));
+    final sunsetCtrl = TextEditingController(text: initialValue('sunset'));
+    final fajrACtrl = TextEditingController(text: initialValue('fajrAdhan'));
+    final fajrJCtrl = TextEditingController(text: initialValue('fajrJamaah'));
+    final dhuhrACtrl = TextEditingController(text: initialValue('dhuhrAdhan'));
+    final dhuhrJCtrl = TextEditingController(text: initialValue('dhuhrJamaah'));
+    final asrACtrl = TextEditingController(text: initialValue('asrAdhan'));
+    final asrJCtrl = TextEditingController(text: initialValue('asrJamaah'));
     final maghribACtrl =
-        TextEditingController(text: _todayPrayerTimes?['maghribAdhan'] ?? '');
+        TextEditingController(text: initialValue('maghribAdhan'));
     final maghribJCtrl =
-        TextEditingController(text: _todayPrayerTimes?['maghribJamaah'] ?? '');
-
-    final ishaACtrl =
-        TextEditingController(text: _todayPrayerTimes?['ishaAdhan'] ?? '');
-    final ishaJCtrl =
-        TextEditingController(text: _todayPrayerTimes?['ishaJamaah'] ?? '');
-
+        TextEditingController(text: initialValue('maghribJamaah'));
+    final ishaACtrl = TextEditingController(text: initialValue('ishaAdhan'));
+    final ishaJCtrl = TextEditingController(text: initialValue('ishaJamaah'));
     final jummahKCtrl =
-        TextEditingController(text: _todayPrayerTimes?['jummahKhutbah'] ?? '');
+        TextEditingController(text: initialValue('jummahKhutbah'));
     final jummahJCtrl =
-        TextEditingController(text: _todayPrayerTimes?['jummahJamaah'] ?? '');
+        TextEditingController(text: initialValue('jummahJamaah'));
+
+    final controllersByKey = <String, TextEditingController>{
+      'sunrise': sunriseCtrl,
+      'sunset': sunsetCtrl,
+      'fajrAdhan': fajrACtrl,
+      'fajrJamaah': fajrJCtrl,
+      'dhuhrAdhan': dhuhrACtrl,
+      'dhuhrJamaah': dhuhrJCtrl,
+      'asrAdhan': asrACtrl,
+      'asrJamaah': asrJCtrl,
+      'maghribAdhan': maghribACtrl,
+      'maghribJamaah': maghribJCtrl,
+      'ishaAdhan': ishaACtrl,
+      'ishaJamaah': ishaJCtrl,
+      'jummahKhutbah': jummahKCtrl,
+      'jummahJamaah': jummahJCtrl,
+    };
+    final manuallyEdited = <String>{};
+    final formKey = GlobalKey<FormState>();
+    bool isSaving = false;
+    String? dialogError;
+    bool localPrefillStarted = false;
 
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Row(
-            children: [
-              Icon(isCreating ? Icons.add_alarm : Icons.edit_calendar,
-                  color: AppColors.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  isCreating
-                      ? 'Create Prayer Schedule (அட்டவணை அமைக்க)'
-                      : 'Edit Prayer Schedule (அட்டவணையை மாற்ற)',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 16),
+        builder: (ctx, setDialogState) {
+          if (!localPrefillStarted) {
+            localPrefillStarted = true;
+            _fetchLocalTimingsForMasjid(startDate).then((fetched) {
+              if (fetched == null || !ctx.mounted) return;
+              for (final entry in fetched.entries) {
+                final existing =
+                    _todayPrayerTimes?[entry.key]?.toString().trim() ?? '';
+                if (existing.isEmpty && !manuallyEdited.contains(entry.key)) {
+                  controllersByKey[entry.key]?.text = entry.value;
+                }
+              }
+            });
+          }
+
+          return AlertDialog(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: Row(
+              children: [
+                Icon(isCreating ? Icons.add_alarm : Icons.edit_calendar,
+                    color: AppColors.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    forceDateRange
+                        ? 'Set Prayer Times Across Date Range'
+                        : (isCreating
+                            ? 'Create Prayer Schedule (அட்டவணை அமைக்க)'
+                            : 'Edit Prayer Schedule (அட்டவணையை மாற்ற)'),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Form(
+                key: formKey,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Schedule dates',
+                          style: TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 8),
+                      Row(children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.calendar_month_outlined),
+                            label: Text('From ${_calendarDateKey(startDate)}'),
+                            onPressed: () async {
+                              final picked = await showDatePicker(
+                                context: ctx,
+                                initialDate: startDate,
+                                firstDate: DateTime(2000),
+                                lastDate: DateTime(2100),
+                              );
+                              if (picked != null) {
+                                setDialogState(() {
+                                  startDate = DateTime(
+                                      picked.year, picked.month, picked.day);
+                                  if (endDate != null &&
+                                      endDate!.isBefore(startDate)) {
+                                    endDate = startDate;
+                                  }
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                      ]),
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('No end date'),
+                        subtitle: const Text(
+                            'Keep these times until a new schedule replaces them'),
+                        value: appliesUntilChanged,
+                        onChanged: (value) => setDialogState(() {
+                          appliesUntilChanged = value;
+                          if (!value && endDate == null) endDate = startDate;
+                        }),
+                      ),
+                      if (!appliesUntilChanged)
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.event_outlined),
+                            label: Text(
+                                'Until ${_calendarDateKey(endDate ?? startDate)}'),
+                            onPressed: () async {
+                              final picked = await showDatePicker(
+                                context: ctx,
+                                initialDate: endDate ?? startDate,
+                                firstDate: startDate,
+                                lastDate: DateTime(2100),
+                              );
+                              if (picked != null) {
+                                setDialogState(() => endDate = DateTime(
+                                    picked.year, picked.month, picked.day));
+                              }
+                            },
+                          ),
+                        ),
+                      const SizedBox(height: 12),
+
+                      // Solar Timings
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                              color: Colors.orange.withValues(alpha: 0.3)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Solar Timings (AM / PM enforced)',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                    color: Colors.deepOrange)),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildTimePickerInput(
+                                    ctx,
+                                    sunriseCtrl,
+                                    'Sunrise (AM)',
+                                    isRequired: true,
+                                    amPmRule: _TimeAmPmRule.amOnly,
+                                    onUserEdited: () =>
+                                        manuallyEdited.add('sunrise'),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: _buildTimePickerInput(
+                                    ctx,
+                                    sunsetCtrl,
+                                    'Sunset (PM)',
+                                    isRequired: true,
+                                    amPmRule: _TimeAmPmRule.pmOnly,
+                                    onUserEdited: () =>
+                                        manuallyEdited.add('sunset'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // 5 Daily Prayers
+                      const Text('Daily Prayers (Adhan & Jamaah) *',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 13)),
+                      const SizedBox(height: 8),
+
+                      // Fajr
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildTimePickerInput(
+                              ctx,
+                              fajrACtrl,
+                              'Fajr Adhan (AM)',
+                              isRequired: true,
+                              amPmRule: _TimeAmPmRule.amOnly,
+                              onUserEdited: () =>
+                                  manuallyEdited.add('fajrAdhan'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _buildTimePickerInput(
+                              ctx,
+                              fajrJCtrl,
+                              'Fajr Jamaah (AM)',
+                              isRequired: true,
+                              amPmRule: _TimeAmPmRule.amOnly,
+                              onUserEdited: () =>
+                                  manuallyEdited.add('fajrJamaah'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Dhuhr
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildTimePickerInput(
+                              ctx,
+                              dhuhrACtrl,
+                              'Dhuhr Adhan (PM)',
+                              isRequired: true,
+                              amPmRule: _TimeAmPmRule.pmOnly,
+                              onUserEdited: () =>
+                                  manuallyEdited.add('dhuhrAdhan'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _buildTimePickerInput(
+                              ctx,
+                              dhuhrJCtrl,
+                              'Dhuhr Jamaah (PM)',
+                              isRequired: true,
+                              amPmRule: _TimeAmPmRule.pmOnly,
+                              onUserEdited: () =>
+                                  manuallyEdited.add('dhuhrJamaah'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Asr
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildTimePickerInput(
+                              ctx,
+                              asrACtrl,
+                              'Asr Adhan (PM)',
+                              isRequired: true,
+                              amPmRule: _TimeAmPmRule.pmOnly,
+                              onUserEdited: () =>
+                                  manuallyEdited.add('asrAdhan'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _buildTimePickerInput(
+                              ctx,
+                              asrJCtrl,
+                              'Asr Jamaah (PM)',
+                              isRequired: true,
+                              amPmRule: _TimeAmPmRule.pmOnly,
+                              onUserEdited: () =>
+                                  manuallyEdited.add('asrJamaah'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Maghrib
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildTimePickerInput(
+                              ctx,
+                              maghribACtrl,
+                              'Maghrib Adhan (PM)',
+                              isRequired: true,
+                              amPmRule: _TimeAmPmRule.pmOnly,
+                              onUserEdited: () =>
+                                  manuallyEdited.add('maghribAdhan'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _buildTimePickerInput(
+                              ctx,
+                              maghribJCtrl,
+                              'Maghrib Jamaah (PM)',
+                              isRequired: true,
+                              amPmRule: _TimeAmPmRule.pmOnly,
+                              onUserEdited: () =>
+                                  manuallyEdited.add('maghribJamaah'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Isha
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildTimePickerInput(
+                              ctx,
+                              ishaACtrl,
+                              'Isha Adhan (PM)',
+                              isRequired: true,
+                              amPmRule: _TimeAmPmRule.pmOnly,
+                              onUserEdited: () =>
+                                  manuallyEdited.add('ishaAdhan'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _buildTimePickerInput(
+                              ctx,
+                              ishaJCtrl,
+                              'Isha Jamaah (PM)',
+                              isRequired: true,
+                              amPmRule: _TimeAmPmRule.pmOnly,
+                              onUserEdited: () =>
+                                  manuallyEdited.add('ishaJamaah'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Jummah (Friday)
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withValues(alpha: 0.06),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                              color: AppColors.primary.withValues(alpha: 0.2)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Jummah (Friday Prayer · PM)',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                    color: AppColors.primary)),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildTimePickerInput(
+                                    ctx,
+                                    jummahKCtrl,
+                                    'Jummah Khutbah',
+                                    amPmRule: _TimeAmPmRule.pmOnly,
+                                    onUserEdited: () =>
+                                        manuallyEdited.add('jummahKhutbah'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: _buildTimePickerInput(
+                                    ctx,
+                                    jummahJCtrl,
+                                    'Jummah Jamaah',
+                                    amPmRule: _TimeAmPmRule.pmOnly,
+                                    onUserEdited: () =>
+                                        manuallyEdited.add('jummahJamaah'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (dialogError != null) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.red.shade50,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.red.shade200),
+                          ),
+                          child: Text(
+                            dialogError!,
+                            style: TextStyle(
+                                color: Colors.red.shade800, fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                  child: const Text('Cancel')),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: isSaving
+                    ? null
+                    : () async {
+                        if (_masjidId == null) return;
+                        if (!(formKey.currentState?.validate() ?? false)) {
+                          setDialogState(() {
+                            dialogError =
+                                'Please complete all required prayer times with valid AM/PM values.';
+                          });
+                          return;
+                        }
+                        setDialogState(() {
+                          isSaving = true;
+                          dialogError = null;
+                        });
+                        try {
+                          final payload = <String, dynamic>{
+                            'startDate': _calendarDateKey(startDate),
+                            if (!appliesUntilChanged)
+                              'endDate':
+                                  _calendarDateKey(endDate ?? startDate),
+                            'sunrise': sunriseCtrl.text.trim(),
+                            'sunset': sunsetCtrl.text.trim(),
+                            'fajrAdhan': fajrACtrl.text.trim(),
+                            'fajrJamaah': fajrJCtrl.text.trim(),
+                            'dhuhrAdhan': dhuhrACtrl.text.trim(),
+                            'dhuhrJamaah': dhuhrJCtrl.text.trim(),
+                            'asrAdhan': asrACtrl.text.trim(),
+                            'asrJamaah': asrJCtrl.text.trim(),
+                            'maghribAdhan': maghribACtrl.text.trim(),
+                            'maghribJamaah': maghribJCtrl.text.trim(),
+                            'ishaAdhan': ishaACtrl.text.trim(),
+                            'ishaJamaah': ishaJCtrl.text.trim(),
+                            if (jummahKCtrl.text.trim().isNotEmpty)
+                              'jummahKhutbah': jummahKCtrl.text.trim(),
+                            if (jummahJCtrl.text.trim().isNotEmpty)
+                              'jummahJamaah': jummahJCtrl.text.trim(),
+                          };
+
+                          await ApiService.instance
+                              .updatePrayerTimeRange(_masjidId!, payload);
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(isCreating
+                                    ? 'Alhamdulillah! Prayer schedule created successfully.'
+                                    : 'Alhamdulillah! Prayer schedule updated successfully.'),
+                                backgroundColor: AppColors.primary,
+                              ),
+                            );
+                          }
+                          await _loadMasjidData();
+                        } catch (e) {
+                          setDialogState(() {
+                            isSaving = false;
+                            dialogError = ApiService.getErrorMessage(e);
+                          });
+                        }
+                      },
+                child: isSaving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : Text(isCreating ? 'Create Schedule' : 'Save Changes'),
+              ),
             ],
-          ),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Schedule dates',
-                      style:
-                          TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 8),
-                  Row(children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.calendar_month_outlined),
-                        label: Text('From ${_calendarDateKey(startDate)}'),
-                        onPressed: () async {
-                          final picked = await showDatePicker(
-                            context: ctx,
-                            initialDate: startDate,
-                            firstDate: DateTime(2000),
-                            lastDate: DateTime(2100),
-                          );
-                          if (picked != null) {
-                            setDialogState(() {
-                              startDate = DateTime(
-                                  picked.year, picked.month, picked.day);
-                              if (endDate != null &&
-                                  endDate!.isBefore(startDate)) {
-                                endDate = startDate;
-                              }
-                            });
-                          }
-                        },
-                      ),
-                    ),
-                  ]),
-                  SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('No end date'),
-                    subtitle: const Text(
-                        'Keep these times until a new schedule replaces them'),
-                    value: appliesUntilChanged,
-                    onChanged: (value) => setDialogState(() {
-                      appliesUntilChanged = value;
-                      if (!value && endDate == null) endDate = startDate;
-                    }),
-                  ),
-                  if (!appliesUntilChanged)
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.event_outlined),
-                        label: Text(
-                            'Until ${_calendarDateKey(endDate ?? startDate)}'),
-                        onPressed: () async {
-                          final picked = await showDatePicker(
-                            context: ctx,
-                            initialDate: endDate ?? startDate,
-                            firstDate: startDate,
-                            lastDate: DateTime(2100),
-                          );
-                          if (picked != null) {
-                            setDialogState(() => endDate = DateTime(
-                                picked.year, picked.month, picked.day));
-                          }
-                        },
-                      ),
-                    ),
-                  const SizedBox(height: 12),
-                  const SizedBox(height: 12),
-
-                  // Solar Timings
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.orange.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                          color: Colors.orange.withValues(alpha: 0.3)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Solar Timings',
-                            style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
-                                color: Colors.deepOrange)),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                                child: _buildTimePickerInput(
-                                    ctx, sunriseCtrl, 'Sunrise')),
-                            const SizedBox(width: 6),
-                            Expanded(
-                                child: _buildTimePickerInput(
-                                    ctx, sunsetCtrl, 'Sunset')),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-
-                  // 5 Daily Prayers
-                  const Text('Daily Prayers (Adhan & Jamaah)',
-                      style:
-                          TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  const SizedBox(height: 8),
-
-                  // Fajr
-                  Row(
-                    children: [
-                      Expanded(
-                          child: _buildTimePickerInput(
-                              ctx, fajrACtrl, 'Fajr Adhan')),
-                      const SizedBox(width: 8),
-                      Expanded(
-                          child: _buildTimePickerInput(
-                              ctx, fajrJCtrl, 'Fajr Jamaah',
-                              isRequired: true)),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-
-                  // Dhuhr
-                  Row(
-                    children: [
-                      Expanded(
-                          child: _buildTimePickerInput(
-                              ctx, dhuhrACtrl, 'Dhuhr Adhan')),
-                      const SizedBox(width: 8),
-                      Expanded(
-                          child: _buildTimePickerInput(
-                              ctx, dhuhrJCtrl, 'Dhuhr Jamaah',
-                              isRequired: true)),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-
-                  // Asr
-                  Row(
-                    children: [
-                      Expanded(
-                          child: _buildTimePickerInput(
-                              ctx, asrACtrl, 'Asr Adhan')),
-                      const SizedBox(width: 8),
-                      Expanded(
-                          child: _buildTimePickerInput(
-                              ctx, asrJCtrl, 'Asr Jamaah',
-                              isRequired: true)),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-
-                  // Maghrib
-                  Row(
-                    children: [
-                      Expanded(
-                          child: _buildTimePickerInput(
-                              ctx, maghribACtrl, 'Maghrib Adhan')),
-                      const SizedBox(width: 8),
-                      Expanded(
-                          child: _buildTimePickerInput(
-                              ctx, maghribJCtrl, 'Maghrib Jamaah',
-                              isRequired: true)),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-
-                  // Isha
-                  Row(
-                    children: [
-                      Expanded(
-                          child: _buildTimePickerInput(
-                              ctx, ishaACtrl, 'Isha Adhan')),
-                      const SizedBox(width: 8),
-                      Expanded(
-                          child: _buildTimePickerInput(
-                              ctx, ishaJCtrl, 'Isha Jamaah',
-                              isRequired: true)),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-
-                  // Jummah (Friday)
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: AppColors.primary.withValues(alpha: 0.06),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                          color: AppColors.primary.withValues(alpha: 0.2)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Jummah (Friday Prayer)',
-                            style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
-                                color: AppColors.primary)),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                                child: _buildTimePickerInput(
-                                    ctx, jummahKCtrl, 'Jummah Khutbah')),
-                            const SizedBox(width: 8),
-                            Expanded(
-                                child: _buildTimePickerInput(
-                                    ctx, jummahJCtrl, 'Jummah Jamaah')),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel')),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10)),
-              ),
-              onPressed: () async {
-                if (_masjidId == null) return;
-                Navigator.pop(ctx);
-                try {
-                  final payload = <String, dynamic>{
-                    'sunrise': sunriseCtrl.text.trim(),
-                    'sunset': sunsetCtrl.text.trim(),
-                    'fajrAdhan': fajrACtrl.text.trim(),
-                    'fajrJamaah': fajrJCtrl.text.trim(),
-                    'dhuhrAdhan': dhuhrACtrl.text.trim(),
-                    'dhuhrJamaah': dhuhrJCtrl.text.trim(),
-                    'asrAdhan': asrACtrl.text.trim(),
-                    'asrJamaah': asrJCtrl.text.trim(),
-                    'maghribAdhan': maghribACtrl.text.trim(),
-                    'maghribJamaah': maghribJCtrl.text.trim(),
-                    'ishaAdhan': ishaACtrl.text.trim(),
-                    'ishaJamaah': ishaJCtrl.text.trim(),
-                    'jummahKhutbah': jummahKCtrl.text.trim(),
-                    'jummahJamaah': jummahJCtrl.text.trim(),
-                  };
-
-                  setState(() {
-                    _todayPrayerTimes = {
-                      ...?_todayPrayerTimes,
-                      ...payload,
-                    };
-                    if (dateStr == _calendarDateKey(DateTime.now())) {
-                      _dashboardPrayerTimes = {
-                        ...?_dashboardPrayerTimes,
-                        ...payload,
-                      };
-                    }
-                  });
-
-                  payload['startDate'] = _calendarDateKey(startDate);
-                  if (!appliesUntilChanged) {
-                    payload['endDate'] = _calendarDateKey(endDate ?? startDate);
-                  }
-                  await ApiService.instance
-                      .updatePrayerTimeRange(_masjidId!, payload);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(isCreating
-                            ? 'Alhamdulillah! Prayer schedule created successfully.'
-                            : 'Alhamdulillah! Prayer schedule updated successfully.'),
-                        backgroundColor: AppColors.primary,
-                      ),
-                    );
-                  }
-                  _loadMasjidData();
-                } catch (e) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(ApiService.getErrorMessage(e))));
-                  }
-                }
-              },
-              child: Text(isCreating ? 'Create Schedule' : 'Save Changes'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
 
   void _showDateRangePrayerDialog({DateTimeRange? initialRange}) {
-    DateTime startDate = initialRange?.start ?? DateTime.now();
-    DateTime endDate = initialRange?.end ?? startDate;
-    final fajrJCtrl = TextEditingController();
-    final dhuhrJCtrl = TextEditingController();
-    final asrJCtrl = TextEditingController();
-    final maghribJCtrl = TextEditingController();
-    final ishaJCtrl = TextEditingController();
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Set Prayer Times Across Date Range'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    icon: const Icon(Icons.calendar_month_outlined),
-                    label: Text('From ${_calendarDateKey(startDate)}'),
-                    onPressed: () async {
-                      final picked = await showDatePicker(
-                        context: ctx,
-                        initialDate: startDate,
-                        firstDate: DateTime(2000),
-                        lastDate: DateTime(2100),
-                      );
-                      if (picked != null) {
-                        setDialogState(() {
-                          startDate =
-                              DateTime(picked.year, picked.month, picked.day);
-                          if (endDate.isBefore(startDate)) endDate = startDate;
-                        });
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    icon: const Icon(Icons.event_outlined),
-                    label: Text('Until ${_calendarDateKey(endDate)}'),
-                    onPressed: () async {
-                      final picked = await showDatePicker(
-                        context: ctx,
-                        initialDate: endDate,
-                        firstDate: startDate,
-                        lastDate: DateTime(2100),
-                      );
-                      if (picked != null) {
-                        setDialogState(() => endDate =
-                            DateTime(picked.year, picked.month, picked.day));
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(height: 12),
-                const Divider(),
-                _buildTimePickerInput(ctx, fajrJCtrl, 'Fajr Jamaah *',
-                    isRequired: true),
-                const SizedBox(height: 12),
-                _buildTimePickerInput(ctx, dhuhrJCtrl, 'Dhuhr Jamaah *',
-                    isRequired: true),
-                const SizedBox(height: 12),
-                _buildTimePickerInput(ctx, asrJCtrl, 'Asr Jamaah *',
-                    isRequired: true),
-                const SizedBox(height: 12),
-                _buildTimePickerInput(ctx, maghribJCtrl, 'Maghrib Jamaah *',
-                    isRequired: true),
-                const SizedBox(height: 12),
-                _buildTimePickerInput(ctx, ishaJCtrl, 'Isha Jamaah *',
-                    isRequired: true),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel')),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: Colors.white),
-              onPressed: () async {
-                if (_masjidId == null) return;
-                Navigator.pop(ctx);
-                try {
-                  await ApiService.instance.updatePrayerTimeRange(_masjidId!, {
-                    'startDate': _calendarDateKey(startDate),
-                    'endDate': _calendarDateKey(endDate),
-                    'fajrJamaah': fajrJCtrl.text.trim(),
-                    'dhuhrJamaah': dhuhrJCtrl.text.trim(),
-                    'asrJamaah': asrJCtrl.text.trim(),
-                    'maghribJamaah': maghribJCtrl.text.trim(),
-                    'ishaJamaah': ishaJCtrl.text.trim(),
-                  });
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                      content:
-                          Text('Alhamdulillah! Date range schedule applied.')));
-                  _loadMasjidData();
-                } catch (e) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(ApiService.getErrorMessage(e))));
-                }
-              },
-              child: const Text('Apply Range'),
-            ),
-          ],
-        ),
-      ),
+    _showFullPrayerTimesDialog(
+      initialRange: initialRange,
+      forceDateRange: true,
     );
   }
 
@@ -3468,24 +3783,26 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   borderRadius: BorderRadius.circular(8)),
             ),
             onPressed: () async {
-              if (phoneCtrl.text.isEmpty || _masjidId == null) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                    content: Text('Please enter mobile number')));
+              final phoneDigits =
+                  phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
+              if (phoneDigits.length < 10 || _masjidId == null) {
+                ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+                    content: Text('Please enter a valid 10-digit mobile number')));
                 return;
               }
-              Navigator.pop(ctx);
               try {
                 await ApiService.instance.addMasjidMember(_masjidId!,
                     phone: phoneCtrl.text.trim(), name: nameCtrl.text.trim());
+                if (ctx.mounted) Navigator.pop(ctx);
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
                       content:
                           Text('Alhamdulillah! Member added successfully.')));
                 }
-                _loadMasjidData();
+                await _loadMasjidData();
               } catch (e) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
+                if (ctx.mounted) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
                       SnackBar(content: Text(ApiService.getErrorMessage(e))));
                 }
               }
@@ -3546,10 +3863,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white),
               onPressed: () async {
-                if (phoneCtrl.text.isEmpty ||
-                    nameCtrl.text.isEmpty ||
-                    _masjidId == null) return;
-                Navigator.pop(ctx);
+                final phoneDigits =
+                    phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
+                if (phoneDigits.length < 10 ||
+                    nameCtrl.text.trim().isEmpty ||
+                    _masjidId == null) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+                      content:
+                          Text('Enter valid 10-digit mobile number and name')));
+                  return;
+                }
                 try {
                   await ApiService.instance.assignRole(
                     _masjidId!,
@@ -3557,12 +3880,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     name: nameCtrl.text.trim(),
                     role: selectedRole,
                   );
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                      content: Text('Alhamdulillah! Role assigned.')));
-                  _loadMasjidData();
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('Alhamdulillah! Role assigned.')));
+                  }
+                  await _loadMasjidData();
                 } catch (e) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(ApiService.getErrorMessage(e))));
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                        SnackBar(content: Text(ApiService.getErrorMessage(e))));
+                  }
                 }
               },
               child: const Text('Assign'),
@@ -3984,9 +4312,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             : switch (_currentIndex) {
                 0 => _buildDashboardTab(),
                 1 => _buildPrayerTimesTab(),
-                2 => _buildSandhaTab(),
-                3 => _buildAnnouncementsTab(),
-                4 => _buildMembersTab(),
+                // CHANDA_DISABLED: _buildSandhaTab() temporarily disabled
+                2 => _buildAnnouncementsTab(),
+                3 => _buildMembersTab(),
                 _ => _buildProfileTab(),
               },
         bottomNavigationBar: _isMasjidInactive
@@ -4015,11 +4343,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     selectedIcon: Icon(Icons.schedule_rounded),
                     label: language.text('Prayer'),
                   ),
-                  NavigationDestination(
-                    icon: Icon(Icons.payments_outlined),
-                    selectedIcon: Icon(Icons.payments_rounded),
-                    label: language.text('Sandha'),
-                  ),
+                  // CHANDA_DISABLED: Sandha tab temporarily disabled
+                  // NavigationDestination(
+                  //   icon: Icon(Icons.payments_outlined),
+                  //   selectedIcon: Icon(Icons.payments_rounded),
+                  //   label: language.text('Sandha'),
+                  // ),
                   NavigationDestination(
                     icon: Icon(Icons.campaign_outlined),
                     selectedIcon: Icon(Icons.campaign_rounded),

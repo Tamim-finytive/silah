@@ -23,7 +23,8 @@ class SuperAdminDashboardScreen extends StatefulWidget {
       _SuperAdminDashboardScreenState();
 }
 
-class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
+class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen>
+    with WidgetsBindingObserver {
   int _currentIndex = 0;
   bool _isLoading = true;
 
@@ -74,6 +75,7 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.openContactRequests) {
       _currentIndex = 2;
       _requestType = 'CONTACT';
@@ -118,7 +120,15 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _loadAllData();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchDebounce?.cancel();
     _notificationSubscription?.cancel();
     _masjidScrollController.dispose();
@@ -491,20 +501,21 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
                         '${metrics['pendingRequestsCount'] ?? 0}',
                         Icons.pending_actions)),
               ]),
-              const SizedBox(height: 10),
-              Row(children: [
-                Expanded(
-                    child: _metricCard(
-                        'Monthly Sandha Due',
-                        '₹${metrics['monthlySandhaExpected'] ?? 0}',
-                        Icons.account_balance_wallet)),
-                const SizedBox(width: 10),
-                Expanded(
-                    child: _metricCard(
-                        'Collected This Month',
-                        '₹${metrics['currentMonthSandhaCollected'] ?? 0}',
-                        Icons.currency_rupee)),
-              ]),
+              // CHANDA_DISABLED: Sandha metrics temporarily disabled
+              // const SizedBox(height: 10),
+              // Row(children: [
+              //   Expanded(
+              //       child: _metricCard(
+              //           'Monthly Sandha Due',
+              //           '₹${metrics['monthlySandhaExpected'] ?? 0}',
+              //           Icons.account_balance_wallet)),
+              //   const SizedBox(width: 10),
+              //   Expanded(
+              //       child: _metricCard(
+              //           'Collected This Month',
+              //           '₹${metrics['currentMonthSandhaCollected'] ?? 0}',
+              //           Icons.currency_rupee)),
+              // ]),
               const SizedBox(height: 20),
               Card(
                   child: ListTile(
@@ -844,6 +855,13 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
                                         ),
                                       ),
                                       IconButton(
+                                        icon: const Icon(Icons.edit_outlined,
+                                            color: AppColors.primary, size: 20),
+                                        tooltip: 'Edit Masjid',
+                                        onPressed: () =>
+                                            _showEditMasjidDialog(m),
+                                      ),
+                                      IconButton(
                                         icon: const Icon(Icons.delete_outline,
                                             color: Colors.red, size: 20),
                                         tooltip: 'Delete Masjid',
@@ -874,133 +892,448 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
   }
 
   void _showCreateMasjidDialog() {
+    final formKey = GlobalKey<FormState>();
     final nameCtrl = TextEditingController();
+    final adminNameCtrl = TextEditingController();
+    final adminPhoneCtrl = TextEditingController();
     final cityCtrl = TextEditingController();
     final addrCtrl = TextEditingController();
     final latCtrl = TextEditingController();
     final lngCtrl = TextEditingController();
     final mapUrlCtrl = TextEditingController();
-    final adminNameCtrl = TextEditingController();
-    final adminPhoneCtrl = TextEditingController();
+    bool isSaving = false;
+    String? dialogError;
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text('Create New Masjid (Super Admin)'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                  controller: nameCtrl,
-                  decoration:
-                      const InputDecoration(labelText: 'Masjid Name *')),
-              const SizedBox(height: 12),
-              TextField(
-                  controller: cityCtrl,
-                  decoration: const InputDecoration(labelText: 'City *')),
-              const SizedBox(height: 12),
-              TextField(
-                  controller: addrCtrl,
-                  decoration: const InputDecoration(labelText: 'Address *')),
-              const SizedBox(height: 12),
-              LocationInputWidget(
-                latController: latCtrl,
-                lngController: lngCtrl,
-                mapUrlController: mapUrlCtrl,
-                masjidNameController: nameCtrl,
-                cityController: cityCtrl,
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Assign Masjid Administrator',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
-                            color: AppColors.primary)),
-                    const SizedBox(height: 4),
-                    const Text(
-                        'This admin will be registered and can directly login to manage this masjid.',
-                        style: TextStyle(fontSize: 11, color: Colors.black54)),
-                    TextField(
-                        controller: adminNameCtrl,
-                        decoration: const InputDecoration(
-                            labelText: 'Admin Name (e.g. Ahmed)')),
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: const Text('Create New Masjid (Super Admin)'),
+          content: Form(
+            key: formKey,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextFormField(
+                    controller: nameCtrl,
+                    textInputAction: TextInputAction.next,
+                    decoration:
+                        const InputDecoration(labelText: 'Masjid Name *'),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'Masjid name is required'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Masjid Administrator',
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: AppColors.primary)),
+                        const SizedBox(height: 4),
+                        const Text(
+                            'This admin will be linked directly to the newly created masjid.',
+                            style:
+                                TextStyle(fontSize: 11, color: Colors.black54)),
+                        const SizedBox(height: 8),
+                        TextFormField(
+                          controller: adminNameCtrl,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                              labelText: 'Masjid Admin Name *',
+                              hintText: 'e.g. Ahmed'),
+                          validator: (v) => (v == null || v.trim().isEmpty)
+                              ? 'Admin name is required'
+                              : null,
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: adminPhoneCtrl,
+                          keyboardType: TextInputType.phone,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                              labelText: 'Admin Phone Number (10 digits) *',
+                              hintText: '9876543210'),
+                          validator: (v) {
+                            final digits =
+                                (v ?? '').replaceAll(RegExp(r'\D'), '');
+                            if (digits.length < 10) {
+                              return 'Enter a valid 10-digit phone number';
+                            }
+                            return null;
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: cityCtrl,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(labelText: 'City *'),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'City is required'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: addrCtrl,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(labelText: 'Address *'),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'Address is required'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  LocationInputWidget(
+                    latController: latCtrl,
+                    lngController: lngCtrl,
+                    mapUrlController: mapUrlCtrl,
+                    masjidNameController: nameCtrl,
+                    cityController: cityCtrl,
+                  ),
+                  if (dialogError != null) ...[
                     const SizedBox(height: 12),
-                    TextField(
-                      controller: adminPhoneCtrl,
-                      keyboardType: TextInputType.phone,
-                      decoration: const InputDecoration(
-                          labelText: 'Admin Mobile Number (10 digits) *',
-                          hintText: '9876543210'),
+                    Text(
+                      dialogError!,
+                      style:
+                          TextStyle(color: Colors.red.shade700, fontSize: 12),
                     ),
                   ],
-                ),
+                ],
               ),
-            ],
+            ),
           ),
+          actions: [
+            TextButton(
+                onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white),
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      if (!(formKey.currentState?.validate() ?? false)) return;
+                      setDialogState(() {
+                        isSaving = true;
+                        dialogError = null;
+                      });
+                      try {
+                        final created = await ApiService.instance.createMasjid(
+                          name: nameCtrl.text.trim(),
+                          city: cityCtrl.text.trim(),
+                          address: addrCtrl.text.trim(),
+                          latitude: double.tryParse(latCtrl.text),
+                          longitude: double.tryParse(lngCtrl.text),
+                          mapUrl: mapUrlCtrl.text.trim().isEmpty
+                              ? null
+                              : mapUrlCtrl.text.trim(),
+                          adminName: adminNameCtrl.text.trim(),
+                          adminPhone: adminPhoneCtrl.text.trim(),
+                        );
+                        final createdId = created['id']?.toString() ??
+                            (created['data'] is Map
+                                ? created['data']['id']?.toString()
+                                : null);
+                        if (createdId != null && createdId.isNotEmpty) {
+                          final now = DateTime.now();
+                          final todayStr =
+                              '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+                          try {
+                            await ApiService.instance
+                                .updatePrayerTimeRange(createdId, {
+                              'startDate': todayStr,
+                              'sunrise': '06:15',
+                              'sunset': '18:10',
+                              'fajrAdhan': '05:00',
+                              'fajrJamaah': '05:25',
+                              'dhuhrAdhan': '12:20',
+                              'dhuhrJamaah': '12:35',
+                              'asrAdhan': '15:45',
+                              'asrJamaah': '16:00',
+                              'maghribAdhan': '18:10',
+                              'maghribJamaah': '18:15',
+                              'ishaAdhan': '19:30',
+                              'ishaJamaah': '19:45',
+                              'jummahKhutbah': '12:30',
+                              'jummahJamaah': '13:00',
+                            });
+                          } catch (_) {}
+                        }
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text(
+                                    'Masjid and Admin created successfully!')),
+                          );
+                        }
+                        await _loadAllData();
+                      } catch (e) {
+                        setDialogState(() {
+                          isSaving = false;
+                          dialogError = ApiService.getErrorMessage(e);
+                        });
+                      }
+                    },
+              child: isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Text('Create'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white),
-            onPressed: () async {
-              if (nameCtrl.text.isEmpty ||
-                  cityCtrl.text.isEmpty ||
-                  addrCtrl.text.isEmpty) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                    content: Text('Please fill required fields')));
-                return;
-              }
-              if (adminPhoneCtrl.text.trim().isNotEmpty &&
-                  adminNameCtrl.text.trim().isEmpty) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                    content: Text('Enter the mapped administrator name')));
-                return;
-              }
-              Navigator.pop(ctx);
-              try {
-                await ApiService.instance.createMasjid(
-                  name: nameCtrl.text.trim(),
-                  city: cityCtrl.text.trim(),
-                  address: addrCtrl.text.trim(),
-                  latitude: double.tryParse(latCtrl.text),
-                  longitude: double.tryParse(lngCtrl.text),
-                  mapUrl: mapUrlCtrl.text.trim().isEmpty
-                      ? null
-                      : mapUrlCtrl.text.trim(),
-                  adminName: adminNameCtrl.text.trim().isEmpty
-                      ? null
-                      : adminNameCtrl.text.trim(),
-                  adminPhone: adminPhoneCtrl.text.trim().isEmpty
-                      ? null
-                      : adminPhoneCtrl.text.trim(),
-                );
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                    content: Text('Masjid and Admin created successfully!')));
-                _loadAllData();
-              } catch (e) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(ApiService.getErrorMessage(e))));
-              }
-            },
-            child: const Text('Create'),
+      ),
+    );
+  }
+
+  void _showEditMasjidDialog(Map<String, dynamic> masjid) {
+    final formKey = GlobalKey<FormState>();
+    final admins = (masjid['admins'] as List<dynamic>?) ?? const [];
+    Map<String, dynamic>? primaryAdmin;
+    for (final item in admins) {
+      if (item is Map<String, dynamic>) {
+        final roleName = item['role'] is Map
+            ? item['role']['name']?.toString()
+            : item['role']?.toString();
+        if (roleName == 'ADMIN' || primaryAdmin == null) {
+          primaryAdmin = item;
+        }
+      }
+    }
+    final adminUser = primaryAdmin?['user'] is Map<String, dynamic>
+        ? primaryAdmin!['user'] as Map<String, dynamic>
+        : primaryAdmin;
+
+    final nameCtrl =
+        TextEditingController(text: masjid['name']?.toString() ?? '');
+    final adminNameCtrl =
+        TextEditingController(text: adminUser?['name']?.toString() ?? '');
+    final adminPhoneCtrl =
+        TextEditingController(text: adminUser?['phone']?.toString() ?? '');
+    final cityCtrl =
+        TextEditingController(text: masjid['city']?.toString() ?? '');
+    final stateCtrl =
+        TextEditingController(text: masjid['state']?.toString() ?? '');
+    final addrCtrl =
+        TextEditingController(text: masjid['address']?.toString() ?? '');
+    final phoneCtrl =
+        TextEditingController(text: masjid['phone']?.toString() ?? '');
+    final latCtrl = TextEditingController(
+        text: masjid['latitude']?.toString() ?? '');
+    final lngCtrl = TextEditingController(
+        text: masjid['longitude']?.toString() ?? '');
+    final mapUrlCtrl =
+        TextEditingController(text: masjid['mapUrl']?.toString() ?? '');
+    bool isSaving = false;
+    String? dialogError;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: const Text('Edit Masjid (Super Admin)'),
+          content: Form(
+            key: formKey,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextFormField(
+                    controller: nameCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'Masjid Name *'),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'Masjid name is required'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Assigned Masjid Administrator',
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: AppColors.primary)),
+                        const SizedBox(height: 8),
+                        TextFormField(
+                          controller: adminNameCtrl,
+                          decoration: const InputDecoration(
+                              labelText: 'Masjid Admin Name'),
+                          validator: (v) {
+                            if (adminPhoneCtrl.text.trim().isNotEmpty &&
+                                (v == null || v.trim().isEmpty)) {
+                              return 'Admin name is required when phone is set';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: adminPhoneCtrl,
+                          keyboardType: TextInputType.phone,
+                          decoration: const InputDecoration(
+                              labelText: 'Admin Phone Number (10 digits)'),
+                          validator: (v) {
+                            final raw = (v ?? '').trim();
+                            if (raw.isEmpty) return null;
+                            final digits = raw.replaceAll(RegExp(r'\D'), '');
+                            if (digits.length < 10) {
+                              return 'Enter a valid 10-digit phone number';
+                            }
+                            return null;
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: cityCtrl,
+                    decoration: const InputDecoration(labelText: 'City *'),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'City is required'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: stateCtrl,
+                    decoration: const InputDecoration(labelText: 'State'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: addrCtrl,
+                    decoration: const InputDecoration(labelText: 'Address *'),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'Address is required'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration:
+                        const InputDecoration(labelText: 'Masjid Phone'),
+                  ),
+                  const SizedBox(height: 12),
+                  LocationInputWidget(
+                    latController: latCtrl,
+                    lngController: lngCtrl,
+                    mapUrlController: mapUrlCtrl,
+                    masjidNameController: nameCtrl,
+                    cityController: cityCtrl,
+                  ),
+                  if (dialogError != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      dialogError!,
+                      style:
+                          TextStyle(color: Colors.red.shade700, fontSize: 12),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
-        ],
+          actions: [
+            TextButton(
+                onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white),
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      if (!(formKey.currentState?.validate() ?? false)) return;
+                      setDialogState(() {
+                        isSaving = true;
+                        dialogError = null;
+                      });
+                      try {
+                        final payload = <String, dynamic>{
+                          'name': nameCtrl.text.trim(),
+                          'city': cityCtrl.text.trim(),
+                          'address': addrCtrl.text.trim(),
+                          if (stateCtrl.text.trim().isNotEmpty)
+                            'state': stateCtrl.text.trim(),
+                          if (phoneCtrl.text.trim().isNotEmpty)
+                            'phone': phoneCtrl.text.trim(),
+                          if (double.tryParse(latCtrl.text.trim()) != null)
+                            'latitude': double.parse(latCtrl.text.trim()),
+                          if (double.tryParse(lngCtrl.text.trim()) != null)
+                            'longitude': double.parse(lngCtrl.text.trim()),
+                          if (mapUrlCtrl.text.trim().isNotEmpty)
+                            'mapUrl': mapUrlCtrl.text.trim(),
+                          if (adminNameCtrl.text.trim().isNotEmpty)
+                            'adminName': adminNameCtrl.text.trim(),
+                          if (adminPhoneCtrl.text.trim().isNotEmpty)
+                            'adminPhone': adminPhoneCtrl.text.trim(),
+                        };
+                        await ApiService.instance
+                            .updateMasjid(masjid['id'].toString(), payload);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content:
+                                    Text('Masjid details updated successfully!')),
+                          );
+                        }
+                        await _loadAllData();
+                      } catch (e) {
+                        setDialogState(() {
+                          isSaving = false;
+                          dialogError = ApiService.getErrorMessage(e);
+                        });
+                      }
+                    },
+              child: isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Text('Save Changes'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1941,70 +2274,116 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
   }
 
   void _showAddUserDialog() {
+    final formKey = GlobalKey<FormState>();
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final addrCtrl = TextEditingController();
     bool isSuper = false;
+    bool isSaving = false;
+    String? dialogError;
 
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDState) => AlertDialog(
           title: const Text('Add New User'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
+          content: Form(
+            key: formKey,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
                     controller: nameCtrl,
                     decoration:
-                        const InputDecoration(labelText: 'Full Name *')),
-                const SizedBox(height: 12),
-                TextField(
+                        const InputDecoration(labelText: 'Full Name *'),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'Full name is required'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
                     controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
                     decoration: const InputDecoration(
-                        labelText: 'Mobile Number (+91...) *')),
-                const SizedBox(height: 12),
-                TextField(
+                        labelText: 'Mobile Number (+91...) *'),
+                    validator: (v) {
+                      final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
+                      if (digits.length < 10) {
+                        return 'Enter a valid 10-digit mobile number';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
                     controller: addrCtrl,
-                    decoration: const InputDecoration(labelText: 'Address')),
-                CheckboxListTile(
-                  title: const Text('Make Super Admin'),
-                  value: isSuper,
-                  onChanged: (v) => setDState(() => isSuper = v ?? false),
-                ),
-              ],
+                    decoration: const InputDecoration(labelText: 'Address'),
+                  ),
+                  CheckboxListTile(
+                    title: const Text('Make Super Admin'),
+                    value: isSuper,
+                    onChanged: (v) => setDState(() => isSuper = v ?? false),
+                  ),
+                  if (dialogError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(dialogError!,
+                        style: TextStyle(
+                            color: Colors.red.shade700, fontSize: 12)),
+                  ],
+                ],
+              ),
             ),
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx),
+                onPressed: isSaving ? null : () => Navigator.pop(ctx),
                 child: const Text('Cancel')),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white),
-              onPressed: () async {
-                if (nameCtrl.text.isEmpty || phoneCtrl.text.isEmpty) return;
-                Navigator.pop(ctx);
-                try {
-                  await ApiService.instance.createUser({
-                    'name': nameCtrl.text.trim(),
-                    'phone': phoneCtrl.text.trim(),
-                    'address': addrCtrl.text.trim().isEmpty
-                        ? null
-                        : addrCtrl.text.trim(),
-                    'isSuperAdmin': isSuper,
-                  });
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                      content: Text('User registered in database!')));
-                  _loadAllData();
-                } catch (e) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(ApiService.getErrorMessage(e))));
-                }
-              },
-              child: const Text('Add User'),
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      if (!(formKey.currentState?.validate() ?? false)) return;
+                      setDState(() {
+                        isSaving = true;
+                        dialogError = null;
+                      });
+                      try {
+                        await ApiService.instance.createUser({
+                          'name': nameCtrl.text.trim(),
+                          'phone': phoneCtrl.text.trim(),
+                          'address': addrCtrl.text.trim().isEmpty
+                              ? null
+                              : addrCtrl.text.trim(),
+                          'isSuperAdmin': isSuper,
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content:
+                                      Text('User registered in database!')));
+                        }
+                        await _loadAllData();
+                      } catch (e) {
+                        setDState(() {
+                          isSaving = false;
+                          dialogError = ApiService.getErrorMessage(e);
+                        });
+                      }
+                    },
+              child: isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Text('Add User'),
             ),
           ],
         ),
@@ -2084,12 +2463,13 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
               Expanded(
                   child: _metricCard('Followers',
                       '${metrics['totalFollowers'] ?? 0}', Icons.favorite)),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: _metricCard(
-                      'Sandha Total',
-                      '₹${metrics['totalSandhaCollected'] ?? 0}',
-                      Icons.currency_rupee)),
+              // CHANDA_DISABLED: Sandha Total temporarily disabled
+              // const SizedBox(width: 10),
+              // Expanded(
+              //     child: _metricCard(
+              //         'Sandha Total',
+              //         '₹${metrics['totalSandhaCollected'] ?? 0}',
+              //         Icons.currency_rupee)),
             ],
           ),
           const SizedBox(height: 24),
