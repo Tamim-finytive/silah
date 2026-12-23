@@ -48,7 +48,7 @@ export class PrayerTimesService {
           startDate: { lte: endDate },
           OR: [{ endDate: null }, { endDate: { gte: startDate } }],
         },
-        orderBy: { startDate: 'asc' },
+        orderBy: [{ updatedAt: 'asc' }, { startDate: 'asc' }],
       }),
     ]);
     const byDate = new Map(savedRows.map((row) => [this.dateKey(row.date), row]));
@@ -59,7 +59,7 @@ export class PrayerTimesService {
         .at(-1);
       const saved = byDate.get(key);
       if (period && (!saved || period.updatedAt > saved.updatedAt)) {
-        byDate.set(key, { ...period, id: `${period.id}:${key}`, date } as any);
+        byDate.set(key, { ...period, id: `${period.id}:${key}`, date: new Date(date) } as any);
       }
     }
     return Array.from(byDate.values()).sort((a, b) => a.date.getTime() - b.date.getTime());
@@ -70,8 +70,59 @@ export class PrayerTimesService {
   private async findApplicablePeriod(masjidId: string, date: Date) {
     return this.prisma.prayerSchedulePeriod.findFirst({
       where: { masjidId, startDate: { lte: date }, OR: [{ endDate: null }, { endDate: { gte: date } }] },
-      orderBy: { startDate: 'desc' },
+      orderBy: [{ updatedAt: 'desc' }, { startDate: 'desc' }],
     });
+  }
+
+  private parseTimeMinutes(value: string): number | null {
+    const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value.trim());
+    if (!match) return null;
+    return Number(match[1]) * 60 + Number(match[2]);
+  }
+
+  private validateAmPmConstraints(fields: Record<string, string | null | undefined>) {
+    const amFields: Array<[string, string]> = [
+      ['fajrAdhan', 'Fajr Adhan'],
+      ['fajrJamaah', 'Fajr Jamaah'],
+      ['sunrise', 'Sunrise'],
+    ];
+    const pmFields: Array<[string, string]> = [
+      ['sunset', 'Sunset'],
+      ['dhuhrAdhan', 'Dhuhr Adhan'],
+      ['dhuhrJamaah', 'Dhuhr Jamaah'],
+      ['asrAdhan', 'Asr Adhan'],
+      ['asrJamaah', 'Asr Jamaah'],
+      ['maghribAdhan', 'Maghrib Adhan'],
+      ['maghribJamaah', 'Maghrib Jamaah'],
+      ['ishaAdhan', 'Isha Adhan'],
+      ['ishaJamaah', 'Isha Jamaah'],
+      ['jummahKhutbah', 'Jummah Khutbah'],
+      ['jummahJamaah', 'Jummah Jamaah'],
+    ];
+
+    for (const [key, label] of amFields) {
+      const raw = fields[key]?.trim();
+      if (!raw) continue;
+      const mins = this.parseTimeMinutes(raw);
+      if (mins == null) {
+        throw new BadRequestException(`${label} must be in HH:mm format.`);
+      }
+      if (mins >= 12 * 60) {
+        throw new BadRequestException(`${label} must be an AM time (before 12:00 PM).`);
+      }
+    }
+
+    for (const [key, label] of pmFields) {
+      const raw = fields[key]?.trim();
+      if (!raw) continue;
+      const mins = this.parseTimeMinutes(raw);
+      if (mins == null) {
+        throw new BadRequestException(`${label} must be in HH:mm format.`);
+      }
+      if (mins < 12 * 60) {
+        throw new BadRequestException(`${label} must be a PM time (12:00 PM or later).`);
+      }
+    }
   }
 
   async getRamadanMonth(masjidId: string, year: number, month: number) {
@@ -125,9 +176,24 @@ export class PrayerTimesService {
     if (!Number.isFinite(dayCount) || dayCount < 1 || dayCount > 366) {
       throw new BadRequestException('Choose a valid date range of up to 366 days.');
     }
-    const requiredTimes = [dto.fajrJamaah, dto.dhuhrJamaah, dto.asrJamaah, dto.maghribJamaah, dto.ishaJamaah];
-    if (requiredTimes.some((time) => !time)) {
-      throw new BadRequestException('Enter Jamaah times for all five daily prayers.');
+    const requiredTimes = [
+      dto.sunrise,
+      dto.sunset,
+      dto.fajrAdhan,
+      dto.fajrJamaah,
+      dto.dhuhrAdhan,
+      dto.dhuhrJamaah,
+      dto.asrAdhan,
+      dto.asrJamaah,
+      dto.maghribAdhan,
+      dto.maghribJamaah,
+      dto.ishaAdhan,
+      dto.ishaJamaah,
+    ];
+    if (requiredTimes.some((time) => !time?.trim())) {
+      throw new BadRequestException(
+        'Enter Sunrise, Sunset, and both Adhan and Jamaah times for all five daily prayers.',
+      );
     }
 
     const prayerFields = {
@@ -146,6 +212,7 @@ export class PrayerTimesService {
       jummahKhutbah: dto.jummahKhutbah,
       jummahJamaah: dto.jummahJamaah,
     };
+    this.validateAmPmConstraints(prayerFields);
 
     await this.prisma.$transaction(async (tx) => {
       // A newer open-ended timetable closes the previous open period the day
@@ -174,8 +241,11 @@ export class PrayerTimesService {
   }
 
   async upsertPrayerTime(masjidId: string, userId: string, dto: UpdatePrayerTimeDto) {
-    const date = new Date(dto.date);
-    date.setHours(0, 0, 0, 0);
+    const dateKey = dto.date.trim().slice(0, 10);
+    const date = new Date(`${dateKey}T00:00:00.000Z`);
+    if (Number.isNaN(date.getTime())) {
+      throw new BadRequestException('Enter a valid date in YYYY-MM-DD format.');
+    }
 
     const existing = await this.prisma.prayerTime.findUnique({
       where: {
@@ -188,16 +258,23 @@ export class PrayerTimesService {
     const applicablePeriod = await this.findApplicablePeriod(masjidId, date);
     const base = existing ?? applicablePeriod;
 
-    const requiredJamaahTimes = [
+    const requiredTimes = [
+      dto.sunrise ?? base?.sunrise,
+      dto.sunset ?? base?.sunset,
+      dto.fajrAdhan ?? base?.fajrAdhan,
       dto.fajrJamaah ?? base?.fajrJamaah,
+      dto.dhuhrAdhan ?? base?.dhuhrAdhan,
       dto.dhuhrJamaah ?? base?.dhuhrJamaah,
+      dto.asrAdhan ?? base?.asrAdhan,
       dto.asrJamaah ?? base?.asrJamaah,
+      dto.maghribAdhan ?? base?.maghribAdhan,
       dto.maghribJamaah ?? base?.maghribJamaah,
+      dto.ishaAdhan ?? base?.ishaAdhan,
       dto.ishaJamaah ?? base?.ishaJamaah,
     ];
-    if (requiredJamaahTimes.some((time) => !time?.trim())) {
+    if (requiredTimes.some((time) => !time?.trim())) {
       throw new BadRequestException(
-        'Enter Jamaah times for Fajr, Dhuhr, Asr, Maghrib, and Isha.',
+        'Enter Sunrise, Sunset, and both Adhan and Jamaah times for Fajr, Dhuhr, Asr, Maghrib, and Isha.',
       );
     }
 
@@ -217,6 +294,7 @@ export class PrayerTimesService {
       jummahKhutbah: dto.jummahKhutbah !== undefined ? dto.jummahKhutbah : base?.jummahKhutbah,
       jummahJamaah: dto.jummahJamaah !== undefined ? dto.jummahJamaah : base?.jummahJamaah,
     };
+    this.validateAmPmConstraints(dataToSave);
 
     if (!existing && applicablePeriod) {
       return this.prisma.prayerSchedulePeriod.update({

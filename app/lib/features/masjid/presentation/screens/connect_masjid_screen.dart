@@ -866,6 +866,32 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
         MobileScanner(
           controller: _scannerController,
           onDetect: _onQrDetected,
+          errorBuilder: (context, error) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.videocam_off_outlined,
+                        size: 52, color: Colors.white70),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Camera could not start (${error.errorCode.name}). Please allow Camera permission in Settings and try again.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: () => _scannerController?.start(),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Retry Camera'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
         // Overlay Instruction
         Positioned(
