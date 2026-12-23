@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/l10n/language_provider.dart';
 import 'core/theme/app_theme.dart';
 import 'core/network/api_service.dart';
+import 'core/services/app_update_service.dart';
 import 'core/services/notification_service.dart';
 import 'features/auth/presentation/screens/otp_login_screen.dart';
 import 'features/auth/presentation/screens/onboarding_screen.dart';
@@ -50,12 +51,15 @@ class _InAppNotificationBridge extends StatefulWidget {
       _InAppNotificationBridgeState();
 }
 
-class _InAppNotificationBridgeState extends State<_InAppNotificationBridge> {
+class _InAppNotificationBridgeState extends State<_InAppNotificationBridge>
+    with WidgetsBindingObserver {
   StreamSubscription<Map<String, dynamic>>? _subscription;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    AppUpdateService.instance.checkForImmediateUpdate();
     _subscription =
         NotificationService.instance.notificationEvents.listen((event) {
       if (event['opened'] == true) return;
@@ -165,7 +169,15 @@ class _InAppNotificationBridgeState extends State<_InAppNotificationBridge> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      AppUpdateService.instance.checkForImmediateUpdate();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _subscription?.cancel();
     super.dispose();
   }

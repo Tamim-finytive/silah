@@ -28,6 +28,14 @@ subprojects {
     project.evaluationDependsOn(":app")
 }
 
+// Workaround: AGP 9.3.1 lintVital analysis calls Java 21's List.removeLast() and can crash
+// third-party plugin tasks such as :image_picker_android:lintVitalAnalyzeRelease on JDK 17.
+subprojects {
+    tasks.matching { it.name.startsWith("lintVital") }.configureEach {
+        enabled = false
+    }
+}
+
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }

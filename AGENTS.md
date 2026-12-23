@@ -539,3 +539,10 @@ This section provides the end-to-end technical reference and operational handoff
 - `AuthService.autoLinkSandhaRecords` now also auto-links matching `family_members.member_user_id` rows when a user registers or signs in via `loginDirect` / `verifyOtp`.
 - `SandhaService.submitPaymentProof` enforces family-head-only payment via `assertCanPaySandhaAsFamilyHead(userId)`, throwing `403 Forbidden` if a linked family member attempts to submit a Sandha payment proof.
 - Flutter adds `FamilyMembersScreen` (`app/lib/features/family/presentation/screens/family_members_screen.dart`), linked from **My Profile** and the Drawer in `HomeScreen`. `SandhaScreen` loads `GET /v1/users/family`, displays the Family Head/Member banner, and hides/blocks **Pay with UPI** and **Upload receipt** for linked family members.
+
+## Android Force Update (2026-12-23)
+
+- Implemented using **Google Play In-App Updates** (`IMMEDIATE` mode) with no backend or database changes required.
+- Added `com.google.android.play:app-update-ktx:2.1.0` in `app/android/app/build.gradle.kts`.
+- `MainActivity.kt` integrates `AppUpdateManager` on `MethodChannel('silah/in_app_update')` (`checkForImmediateUpdate`), starts Google Play's full-screen immediate update flow when `UPDATE_AVAILABLE` or `DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS` and `AppUpdateType.IMMEDIATE` is allowed, and resumes in-progress updates automatically in `onResume()`.
+- Flutter `AppUpdateService` (`app/lib/core/services/app_update_service.dart`) wraps the channel call and is invoked from `_InAppNotificationBridge` in `app/lib/app.dart` on app startup and whenever the app resumes from background. Fails silently on non-Android platforms, debug/sideloaded builds, or when Play Services is unavailable.

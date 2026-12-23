@@ -29,11 +29,17 @@ import androidx.core.content.ContextCompat
 import com.google.android.gms.auth.api.phone.SmsRetriever
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Status
+import com.google.android.play.core.appupdate.AppUpdateManager
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.appupdate.AppUpdateOptions
+import com.google.android.play.core.install.model.AppUpdateType
+import com.google.android.play.core.install.model.UpdateAvailability
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val SIM_PERMISSION_REQUEST_CODE = 4102
         private const val SMS_CONSENT_REQUEST_CODE = 4103
+        private const val IMMEDIATE_UPDATE_REQUEST_CODE = 4104
     }
 
     private var pendingSimResult: MethodChannel.Result? = null
@@ -43,10 +49,18 @@ class MainActivity : FlutterActivity() {
     private var smsReceiver: BroadcastReceiver? = null
     private var compassStreamHandler: NativeCompassStreamHandler? = null
     private var initialNotificationPayload: String? = null
+    private var appUpdateManager: AppUpdateManager? = null
+    private var isUpdateFlowActive: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         captureNotificationPayload(intent)
+        appUpdateManager = AppUpdateManagerFactory.create(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumeInProgressUpdateIfNeeded()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -156,6 +170,94 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     else -> result.notImplemented()
+                }
+            }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "silah/in_app_update")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "checkForImmediateUpdate" -> checkForImmediateUpdate(result)
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun checkForImmediateUpdate(result: MethodChannel.Result) {
+        val manager = appUpdateManager ?: AppUpdateManagerFactory.create(this).also {
+            appUpdateManager = it
+        }
+        manager.appUpdateInfo
+            .addOnSuccessListener { appUpdateInfo ->
+                val availability = appUpdateInfo.updateAvailability()
+                val canImmediate = appUpdateInfo.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE)
+                val shouldStart =
+                    (availability == UpdateAvailability.UPDATE_AVAILABLE ||
+                        availability == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS) &&
+                        canImmediate
+
+                if (shouldStart) {
+                    if (isUpdateFlowActive) {
+                        result.success(
+                            mapOf(
+                                "status" to "in_progress",
+                                "availableVersionCode" to appUpdateInfo.availableVersionCode(),
+                            ),
+                        )
+                        return@addOnSuccessListener
+                    }
+                    try {
+                        isUpdateFlowActive = true
+                        val options = AppUpdateOptions.newBuilder(AppUpdateType.IMMEDIATE).build()
+                        manager.startUpdateFlowForResult(
+                            appUpdateInfo,
+                            this,
+                            options,
+                            IMMEDIATE_UPDATE_REQUEST_CODE,
+                        )
+                        result.success(
+                            mapOf(
+                                "status" to "started",
+                                "availableVersionCode" to appUpdateInfo.availableVersionCode(),
+                            ),
+                        )
+                    } catch (_: Exception) {
+                        isUpdateFlowActive = false
+                        result.success(mapOf("status" to "unavailable"))
+                    }
+                } else if (availability == UpdateAvailability.UPDATE_AVAILABLE) {
+                    result.success(
+                        mapOf(
+                            "status" to "not_allowed",
+                            "availableVersionCode" to appUpdateInfo.availableVersionCode(),
+                        ),
+                    )
+                } else {
+                    result.success(mapOf("status" to "up_to_date"))
+                }
+            }
+            .addOnFailureListener {
+                result.success(mapOf("status" to "unavailable"))
+            }
+    }
+
+    private fun resumeInProgressUpdateIfNeeded() {
+        val manager = appUpdateManager ?: return
+        if (isUpdateFlowActive) return
+        manager.appUpdateInfo.addOnSuccessListener { appUpdateInfo ->
+            if (appUpdateInfo.updateAvailability() ==
+                UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS
+            ) {
+                try {
+                    isUpdateFlowActive = true
+                    val options = AppUpdateOptions.newBuilder(AppUpdateType.IMMEDIATE).build()
+                    manager.startUpdateFlowForResult(
+                        appUpdateInfo,
+                        this,
+                        options,
+                        IMMEDIATE_UPDATE_REQUEST_CODE,
+                    )
+                } catch (_: Exception) {
+                    isUpdateFlowActive = false
                 }
             }
         }
@@ -400,6 +502,10 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == IMMEDIATE_UPDATE_REQUEST_CODE) {
+            isUpdateFlowActive = false
+            return
+        }
         if (requestCode == SMS_CONSENT_REQUEST_CODE && resultCode == Activity.RESULT_OK) {
             val message = data?.getStringExtra(SmsRetriever.EXTRA_SMS_MESSAGE) ?: return
             val otp = extractOtpFromSms(message) ?: return
